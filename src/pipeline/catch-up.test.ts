@@ -14,6 +14,8 @@ function run(over: Partial<Run>): Run {
     postsCreated: 0,
     inputTokens: 0,
     outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
     status: 'ok',
     error: null,
     ...over,

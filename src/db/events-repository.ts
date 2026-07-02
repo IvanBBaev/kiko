@@ -1,4 +1,4 @@
-import { asc, desc, eq, sql } from 'drizzle-orm';
+import { asc, desc, eq, lt, sql } from 'drizzle-orm';
 import { db } from './client.js';
 import { postEvents, posts } from './schema.js';
 
@@ -56,6 +56,19 @@ export class EventsRepository {
 
   async record(postId: number, type: string, source: string | null): Promise<void> {
     await this.database.insert(postEvents).values({ postId, type, source, createdAt: new Date().toISOString() });
+  }
+
+  /**
+   * Delete events with `createdAt` strictly before `cutoffIso`, bounding the
+   * unbounded public write (`/api/posts/:id/events`) so the table can't grow
+   * without limit. The cutoff is passed in (not computed here) so the caller
+   * owns the retention window and tests stay deterministic. `createdAt` is a
+   * lexically-sortable ISO-8601 string, so a string `<` is a chronological `<`.
+   * Returns the number of rows removed.
+   */
+  async deleteOlderThan(cutoffIso: string): Promise<number> {
+    const result = await this.database.delete(postEvents).where(lt(postEvents.createdAt, cutoffIso));
+    return result.changes;
   }
 
   async total(): Promise<number> {

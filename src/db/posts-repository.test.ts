@@ -40,6 +40,29 @@ describe('PostsRepository.commitDigest', () => {
     assert.equal(stillNew.length, 0, 'all items marked digested in the same transaction');
   });
 
+  it('marks more than 500 items digested by chunking the UPDATE inside the transaction', async () => {
+    await db.delete(posts);
+    await db.delete(newsItems);
+    // > 500 rows so the inArray UPDATE spans multiple chunks; a single unchunked
+    // UPDATE would risk 'too many SQL variables'.
+    await db.insert(newsItems).values(
+      Array.from({ length: 700 }, (_, i) => ({
+        source: 's',
+        title: `t${i}`,
+        url: `u${i}`,
+        contentHash: `h${i}`,
+        fetchedAt: '',
+        status: 'new' as const,
+      })),
+    );
+    const ids = (await db.select().from(newsItems)).map((r) => r.id);
+
+    const id = await new PostsRepository().commitDigest(sitePost('big-digest'), meta(ids));
+    assert.ok(id > 0);
+    const stillNew = (await db.select().from(newsItems)).filter((r) => r.status === 'new');
+    assert.equal(stillNew.length, 0, 'all 700 items flipped to digested across chunks, in one transaction');
+  });
+
   it('suffixes a colliding slug', async () => {
     await db.delete(posts);
     const repo = new PostsRepository();
@@ -54,5 +77,19 @@ describe('PostsRepository.commitDigest', () => {
     await new PostsRepository().commitDigest(sitePost(null), meta());
     const [row] = await db.select().from(posts);
     assert.equal(row!.slug, null);
+  });
+
+  it('defaults to draft status when none is passed', async () => {
+    await db.delete(posts);
+    await new PostsRepository().commitDigest(sitePost('a-draft'), meta());
+    const [row] = await db.select().from(posts);
+    assert.equal(row!.status, 'draft', 'schema default preserved');
+  });
+
+  it('honors an explicit status override (needs_review)', async () => {
+    await db.delete(posts);
+    await new PostsRepository().commitDigest(sitePost('flagged'), meta(), 'needs_review');
+    const [row] = await db.select().from(posts);
+    assert.equal(row!.status, 'needs_review');
   });
 });

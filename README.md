@@ -1,10 +1,11 @@
 # kiko
 
 <!-- badges:start -->
-| [![node](https://img.shields.io/badge/node-%3E%3D20.12-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org) | [![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE) | [![last commit](https://img.shields.io/github/last-commit/IvanBBaev/kiko?style=flat-square&logo=git&logoColor=white&label=last%20commit)](https://github.com/IvanBBaev/kiko/commits/main) | [![built with TypeScript](https://img.shields.io/badge/built%20with-TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org) |
-| :--: | :--: | :--: | :--: |
-<!-- badges:end -->
 
+| [![node](https://img.shields.io/badge/node-%3E%3D20.12-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org) | [![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE) | [![last commit](https://img.shields.io/github/last-commit/IvanBBaev/kiko?style=flat-square&logo=git&logoColor=white&label=last%20commit)](https://github.com/IvanBBaev/kiko/commits/main) | [![built with TypeScript](https://img.shields.io/badge/built%20with-TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org) |
+| :----------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+
+<!-- badges:end -->
 
 Backend service that collects AI news from curated sources, synthesizes the latest
 developments with Claude into **site digest posts** and **LinkedIn-ready posts**, and
@@ -61,8 +62,11 @@ independently; one failing marks the run `partial`, the rest still publish.
 2. **Dedupe** — content hash over normalized title + canonical URL (tracking params
    stripped); unique URL constraint as second line of defense. Nothing already seen
    re-enters the pipeline.
-3. **Cluster** — greedy Jaccard similarity (≥ 0.4) over title tokens groups the same
-   story covered by multiple feeds into one entry ("also covered by: …").
+3. **Cluster** — clustering runs over a candidate pool of `MAX_ITEMS_PER_DIGEST ×
+CANDIDATE_POOL_MULTIPLIER` pending items; greedy Jaccard similarity (≥ 0.4) over
+   title tokens groups the same story covered by multiple feeds into one entry
+   ("also covered by: …"). The digest takes at most `MAX_ITEMS_PER_DIGEST` stories;
+   the rest stay `new` and roll over to the next run.
 4. **Synthesize** — one Claude call (structured output, adaptive thinking) produces the
    site digest post with inline `[n]` source citations. Grounding rules forbid facts
    not present in the inputs.
@@ -75,24 +79,24 @@ call, no tokens.
 
 ## API
 
-| Method | Path                        | Description                                                    |
-| ------ | --------------------------- | -------------------------------------------------------------- |
-| GET    | `/health`                   | Liveness + DB check + last run / next cron fire                |
-| GET    | `/api/posts`                | List posts (`?kind&status&topic&limit&offset`), pagination     |
-| GET    | `/api/posts/search`         | FTS5 full-text search (`?q=&limit=`)                           |
-| GET    | `/api/posts/:id`            | Single post (sources resolve `[n]` citations to URLs)          |
-| PATCH  | `/api/posts/:id`            | Edit a draft/post (title/summary/body/topics/hashtags) 🔒      |
-| GET    | `/og/posts/:id.png`         | Open Graph card image (1200×630 PNG) for link previews         |
-| POST   | `/api/posts/:id/publish`    | Mark a post as published 🔒 (fires `post.published` webhook)   |
-| POST   | `/api/posts/:id/unpublish`  | Back to draft 🔒                                               |
-| POST   | `/api/posts/:id/regenerate` | New channel post from an existing digest (`?kind=linkedin`) 🔒 |
-| POST   | `/api/posts/:id/events`     | Record an engagement event (`{type, source?}`) from the site   |
-| GET    | `/feed.xml`                 | RSS feed of published site posts (`?topic=` filter)            |
-| GET    | `/api/news`                 | Raw news items (`?status=new\|digested`)                       |
-| POST   | `/api/pipeline/run`         | Trigger a pipeline run (202, background) 🔒                    |
-| GET    | `/api/runs`                 | Last 20 pipeline runs (incl. token spend per run)              |
-| GET    | `/api/usage`                | Aggregate token spend across all posts                         |
-| GET    | `/api/analytics`            | Engagement funnel + CTR, top posts ranked by engagement        |
+| Method | Path                        | Description                                                               |
+| ------ | --------------------------- | ------------------------------------------------------------------------- |
+| GET    | `/health`                   | Liveness; anon gets `{status}`, 🔒 adds DB check + run/cron introspection |
+| GET    | `/api/posts`                | List posts (`?kind&status&topic&limit&offset`), pagination                |
+| GET    | `/api/posts/search`         | FTS5 full-text search (`?q=&limit=`)                                      |
+| GET    | `/api/posts/:id`            | Single post (sources resolve `[n]` citations to URLs)                     |
+| PATCH  | `/api/posts/:id`            | Edit a draft/post (title/summary/body/topics/hashtags) 🔒                 |
+| GET    | `/og/posts/:id.png`         | Open Graph card image (1200×630 PNG) for link previews                    |
+| POST   | `/api/posts/:id/publish`    | Mark a post as published 🔒 (fires `post.published` webhook)              |
+| POST   | `/api/posts/:id/unpublish`  | Back to draft 🔒                                                          |
+| POST   | `/api/posts/:id/regenerate` | New channel post from an existing digest (`?kind=linkedin`) 🔒            |
+| POST   | `/api/posts/:id/events`     | Record an engagement event (`{type, source?}`) from the site              |
+| GET    | `/feed.xml`                 | RSS feed of published site posts (`?topic=` filter)                       |
+| GET    | `/api/news`                 | Raw news items (`?status=new\|digested`)                                  |
+| POST   | `/api/pipeline/run`         | Trigger a pipeline run (202, background) 🔒                               |
+| GET    | `/api/runs`                 | Last 20 pipeline runs (incl. token spend per run) 🔒                      |
+| GET    | `/api/usage`                | Aggregate token spend across all posts 🔒                                 |
+| GET    | `/api/analytics`            | Engagement funnel + CTR, top posts ranked by engagement 🔒                |
 
 🔒 — when `API_TOKEN` is set, these require `Authorization: Bearer <token>`.
 Posts are created as `draft`; the site should query `?status=published`.
@@ -104,23 +108,45 @@ events are POSTed there as JSON.
 `{ type, source? }` (`type` ∈ `view`/`click`/`impression`/`share`) to
 `/api/posts/:id/events` — public and unauthenticated (the frontend has no
 token), accepted only for posts the caller can see, and storing **no PII** (just
-type + optional channel + timestamp). `/api/analytics` aggregates them (totals,
-by type, by source, top posts) **for published posts only** — a draft's title
-never leaks through it. Writes are throttled only by the global rate limiter, so
-`post_events` grows with traffic: before high-volume production, add a retention
-job (tracked in [TODO.md](TODO.md)) and consider an `ANALYTICS_TOKEN` gate or
-event batching.
+type + optional channel + timestamp). This is the only unauthenticated write, so
+it carries a tighter per-IP cap than the global limiter (`EVENTS_RATE_LIMIT_MAX`,
+default 30/min), and a daily cron prunes rows past `EVENTS_RETENTION_DAYS`
+(default 90) so the table stays bounded. `/api/analytics` (and `/api/runs`,
+`/api/usage`) are operator endpoints — gated behind `API_TOKEN`; when it is unset
+the process refuses to start on a public bind (see below). The analytics
+aggregations (totals, by type, by source, top posts) cover **published posts
+only** — a draft's title never leaks — and `/api/runs` strips the raw
+`runs.error` column (driver/stack detail stays in the logs). The OG render route
+(`/og/posts/:id.png`) is CPU-heavy, so it renders each unchanged post once
+(`OG_CACHE_SIZE`), bounds concurrent renders (`OG_RENDER_CONCURRENCY`), and is
+per-IP rate-limited (`OG_RATE_LIMIT_MAX`, default 60/min).
+
+**Public-bind safety.** Binding kiko to a non-loopback host (the default
+`0.0.0.0` in Docker) **without `API_TOKEN`** would leave the mutating and
+operator endpoints open, so the process **fails closed and refuses to start**.
+Bind to localhost for token-less local use, or set `API_TOKEN` before exposing
+it.
 
 **News sources.** Sources live in a data-driven `sources` table (not a code
 array), so the set grows to hundreds/thousands and is managed at runtime without
 a redeploy. Seed the curated ~38-feed starter set with `npm run sources:seed`,
 then grow it with `npm run sources -- import <feeds.opml|list.txt>` (OPML export
-from any feed reader, or a `Name | url` / bare-url list). Ingestion fetches the
-enabled sources with bounded concurrency and **auto-disables** a feed after
-`SOURCE_DISABLE_THRESHOLD` consecutive failures, so dead feeds drop out on their
-own. The seed favors signal over count (research labs, reputable media,
-high-signal practitioners); arXiv/aggregator firehoses are left out until
-relevance ranking lands.
+from any feed reader, or a `Name | url` / bare-url list — the format is detected
+from the file's content, not its extension). Source URLs are normalized on
+insert (lowercased scheme/host; default ports, trailing slashes and fragments
+dropped; query kept verbatim), so trivial spelling variants of the same feed
+collapse to one registry row and seed/import re-runs stay idempotent on any
+database created after this policy. Rows written before it keep their original
+spelling — don't re-seed or re-import into such a pre-existing database until
+the one-time normalization migration lands (tracked in [TODO.md](TODO.md),
+ARCH-2). Ingestion fetches the enabled sources with bounded concurrency and
+**auto-disables** a feed after `SOURCE_DISABLE_THRESHOLD` consecutive failures,
+so dead feeds drop out on their own. Auto-disable has no automatic recovery by
+design: `npm run sources -- list` shows every disabled feed with its last error,
+and `npm run sources -- enable <id|all>` re-enables one (or all, after a
+transient mass outage) with a clean error counter. The seed favors signal over
+count (research labs, reputable media, high-signal practitioners);
+arXiv/aggregator firehoses are left out until relevance ranking lands.
 
 **Synthesis mode** (`SYNTHESIS_MODE`, default `anthropic`). `none` runs ingest
 only — the site gets raw merged items via `/api/news`, zero LLM, zero cost (the
@@ -157,6 +183,7 @@ npm run pipeline       # full one-off pipeline run from the CLI
 npm run eval           # golden-set synthesis eval (needs ANTHROPIC_API_KEY)
 npm run test           # unit + integration tests (node:test, in-memory SQLite)
 npm run test:coverage  # c8 coverage report with ratchet thresholds
+npm run check          # full gate: build + typecheck + lint + format + coverage
 npm run typecheck
 npm run lint           # eslint (type-checked)
 npm run format         # prettier --write
@@ -209,6 +236,16 @@ it for HIGH/CRITICAL OS CVEs.
 Configuration is environment-only — see [.env.example](.env.example) for every knob
 (model, effort, cron, item limits, output language).
 
+### Railway
+
+Deploys from the `Dockerfile` with a persistent volume for the SQLite database
+and **exactly one replica** ([railway.json](railway.json) pins the builder, the
+`/health` check and `numReplicas: 1`). One replica is a hard constraint, not a
+default: SQLite is single-writer and the pipeline run lock is in-process, so a
+second instance shares neither — **never scale this service horizontally**. The
+full walkthrough — volume mount, the `TRUST_PROXY` variable, and the one-time
+source seed — is in [docs/DEPLOY_RAILWAY.md](docs/DEPLOY_RAILWAY.md).
+
 ## Requirements
 
 - **Node.js ≥ 20.12** — development and CI run on Node 22 (`.nvmrc`).
@@ -234,6 +271,13 @@ Measured levers, in order of impact for this workload:
    aggregated at `GET /api/usage`. You can't optimize what you don't measure.
 5. **Effort knob** — `LLM_EFFORT` (low/medium/high/max) controls thinking depth and
    token spend per call; `high` is the default, drop to `medium` if quality holds.
+6. **Hard spend guards** — two pre-flight checks skip a run _before_ any API call:
+   `LLM_MAX_INPUT_TOKENS` (default 30000) skips when the estimated synthesis input
+   (measured locally, ~chars/4) would blow up on a pathological source day, and
+   `LLM_DAILY_TOKEN_BUDGET` (default 200000) is a rolling-24h circuit breaker that
+   skips once recent runs have already spent the budget — so a stuck cron or retry
+   storm can't keep billing. Set either to 0 to disable. Each finished run also logs
+   an approximate USD cost (`estimatedCostUsd`) for at-a-glance visibility.
 
 Database choice (SQLite now, Postgres/Turso triggers defined) is analyzed in
 [docs/db-analysis.md](docs/db-analysis.md).
@@ -252,15 +296,22 @@ Deliberately **not** used (yet), with reasoning — see
 
 ## Documentation
 
-| Document                                         | Contents                                       |
-| ------------------------------------------------ | ---------------------------------------------- |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)     | Module map, pipeline flow, plug-in contract    |
-| [docs/PRODUCT_STATE.md](docs/PRODUCT_STATE.md)   | What works today, metrics snapshot, known gaps |
-| [docs/best-practices.md](docs/best-practices.md) | Research behind the design decisions           |
-| [docs/db-analysis.md](docs/db-analysis.md)       | Why SQLite, and when to move off it            |
-| [CONTRIBUTING.md](CONTRIBUTING.md)               | Dev setup, quality gates, conventions          |
-| [CHANGELOG.md](CHANGELOG.md)                     | Notable changes (keep-a-changelog)             |
-| [TODO.md](TODO.md) / [DONE.md](DONE.md)          | Active work / completed history                |
+The docs are also published as a browsable site at
+<https://ivanbbaev.github.io/kiko/> (VitePress, built from `docs/` and deployed
+on every push to `main`; preview locally with `npm run docs:dev`).
+
+| Document                                             | Contents                                       |
+| ---------------------------------------------------- | ---------------------------------------------- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)         | Module map, pipeline flow, plug-in contract    |
+| [docs/PRODUCT_STATE.md](docs/PRODUCT_STATE.md)       | What works today, metrics snapshot, known gaps |
+| [docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md)         | Code-audit findings underneath the green gate  |
+| [docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md) | Milestone sequencing that closes those gaps    |
+| [docs/DEPLOY_RAILWAY.md](docs/DEPLOY_RAILWAY.md)     | Step-by-step Railway deployment guide          |
+| [docs/best-practices.md](docs/best-practices.md)     | Research behind the design decisions           |
+| [docs/db-analysis.md](docs/db-analysis.md)           | Why SQLite, and when to move off it            |
+| [CONTRIBUTING.md](CONTRIBUTING.md)                   | Dev setup, quality gates, conventions          |
+| [CHANGELOG.md](CHANGELOG.md)                         | Notable changes (keep-a-changelog)             |
+| [TODO.md](TODO.md) / [DONE.md](DONE.md)              | Active work / completed history                |
 
 ## License
 

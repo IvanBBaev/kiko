@@ -13,6 +13,9 @@ export default withMermaid({
   base: '/kiko/',
   cleanUrls: true,
   lastUpdated: true,
+  // docs/ai is a local-only AI-assistant workspace (git-excluded); keep it out
+  // of the site so local builds match the published one.
+  srcExclude: ['ai/**'],
   // The in-repo docs link up and out of the docs root (../src/..., ../TODO.md),
   // which are not pages on this site. Ignore any link that escapes upward; real
   // in-site dead links still fail the build.
@@ -22,6 +25,7 @@ export default withMermaid({
     nav: [
       { text: 'Overview', link: '/' },
       { text: 'Architecture', link: '/ARCHITECTURE' },
+      { text: 'Deploy', link: '/DEPLOY_RAILWAY' },
       { text: 'Product state', link: '/PRODUCT_STATE' },
     ],
     sidebar: [
@@ -38,8 +42,16 @@ export default withMermaid({
         ],
       },
       {
+        text: 'Operations',
+        items: [{ text: 'Deploy to Railway', link: '/DEPLOY_RAILWAY' }],
+      },
+      {
         text: 'Status',
-        items: [{ text: 'Product state', link: '/PRODUCT_STATE' }],
+        items: [
+          { text: 'Product state', link: '/PRODUCT_STATE' },
+          { text: 'Gap analysis', link: '/GAP_ANALYSIS' },
+          { text: 'Remediation plan', link: '/REMEDIATION_PLAN' },
+        ],
       },
     ],
     socialLinks: [{ icon: 'github', link: repo }],

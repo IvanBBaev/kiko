@@ -7,6 +7,32 @@ import { config } from '../config.js';
 import { log } from '../log.js';
 import { registerRoutes } from './routes.js';
 
+/** Loopback hosts that are safe to bind without an API_TOKEN — the socket is not
+ *  reachable off the machine, so the "auth is a no-op" dev mode can't be abused.
+ *  `''` (Node's "no host" → typically loopback) is treated as local too. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '::ffff:127.0.0.1', '', undefined]);
+
+/** True when binding `host` exposes the server beyond the local machine. */
+export function isPublicBind(host: string | undefined): boolean {
+  return !LOCAL_HOSTS.has(host);
+}
+
+/**
+ * Fail closed: refuse to boot when the server is exposed on a non-loopback host
+ * without an API_TOKEN. Without a token `requireAuth` is a no-op, so a public
+ * bind would leave publish/edit/regenerate/pipeline endpoints open to anyone —
+ * an unauthenticated spend/tamper door. Localhost-bound (dev) or any bind WITH a
+ * token is allowed. Pure and exported so the decision is unit-testable.
+ */
+export function assertAuthConfig(opts: { host: string | undefined; token: string | null }): void {
+  if (isPublicBind(opts.host) && !opts.token) {
+    throw new Error(
+      `Refusing to start: bound to a public host (${opts.host}) without API_TOKEN. ` +
+        `Set API_TOKEN before exposing kiko publicly, or bind to localhost for local use.`,
+    );
+  }
+}
+
 export async function buildApp(options: { logger?: boolean } = {}): Promise<FastifyInstance> {
   // One root pino instance for the whole process — HTTP gets a child of it
   // (silenced in tests). Cast: fastify's logger generic specializes the

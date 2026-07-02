@@ -1,3 +1,4 @@
+import { chunk } from '../core/chunk.js';
 import { findInvalidCitations } from '../core/citations.js';
 import { clusterItemIds, clusterItems } from '../core/cluster.js';
 import { pool } from '../core/pool.js';
@@ -6,10 +7,28 @@ import type { FetchedItem, PostSourceRef, StoryCluster, SynthesisOutcome, UsageT
 import type { NewsRepository } from '../db/news-repository.js';
 import type { PostsRepository } from '../db/posts-repository.js';
 import type { RunsRepository } from '../db/runs-repository.js';
+import { estimateSynthesisInputTokens } from '../llm/synthesizer.js';
 import { log } from '../log.js';
 import { notify } from '../notify.js';
 
 const ZERO_USAGE: UsageTotals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+// Approximate Claude Opus 4.8 list prices, US dollars per 1M tokens. Used only to
+// log an estimated cost per run for operator visibility (no DB column, no billing
+// authority) — tune these if the model or pricing changes.
+const USD_PER_MTOK_INPUT = 5.0;
+const USD_PER_MTOK_OUTPUT = 25.0;
+
+/** Rough USD cost of a run's token usage, from the per-MTok rate constants above. */
+function estimateRunCostUsd(inputTokens: number, outputTokens: number): number {
+  return (inputTokens / 1_000_000) * USD_PER_MTOK_INPUT + (outputTokens / 1_000_000) * USD_PER_MTOK_OUTPUT;
+}
+
+// How many feeds' worth of items accumulate before a flush to the DB. Bounds peak
+// ingest memory to O(one batch of feeds) instead of O(all items across the whole
+// registry), trading a small fetch-parallelism tail at each batch boundary for a
+// bounded footprint as the source registry scales toward 1500+ feeds.
+const INGEST_SOURCE_BATCH = 50;
 
 export interface PipelineOptions {
   maxItemAgeDays: number;
@@ -18,12 +37,18 @@ export interface PipelineOptions {
   itemSummaryMaxChars: number;
   /** Max feeds fetched concurrently — bounds load when there are many sources. */
   fetchConcurrency: number;
+  /** Per-feed hard cap on items returned from a single fetch (0 = unbounded). */
+  maxItemsPerFetch: number;
   /** Candidate pool = maxItemsPerDigest × this; a wider recency window so the
    *  cluster/LLM editorial pick sees more of the day across many sources. */
   candidatePoolMultiplier: number;
   /** none = ingest only (no LLM) | local = Ollama (not yet) | anthropic = API. */
   synthesisMode: 'none' | 'local' | 'anthropic';
   model: string;
+  /** Skip the run if the estimated synthesis input tokens exceed this. 0 disables. */
+  maxInputTokens: number;
+  /** Skip the run if tokens spent in the last 24h already reach this. 0 disables. */
+  dailyTokenBudget: number;
 }
 
 /** A source to fetch plus the registry id used to record its health. */
@@ -77,25 +102,43 @@ export class Pipeline {
   async ingest(): Promise<{ itemsFetched: number; itemsNew: number }> {
     const { listSources, onSourceResult, newsRepo, options } = this.deps;
     const handles = await listSources();
-    const fetched: FetchedItem[] = [];
+    // Distinguish "nothing configured" from "nothing new": an empty enabled set
+    // (never seeded, or every source auto-disabled by a mass outage) otherwise
+    // looks identical to a quiet news day, and the run just skips forever.
+    if (handles.length === 0) {
+      log.warn('ingest: no enabled sources — run "npm run sources:seed" or "npm run sources -- enable all"');
+    }
 
-    await pool(handles, options.fetchConcurrency, async ({ id, source }) => {
-      try {
-        const items = await source.fetch({
-          maxAgeDays: options.maxItemAgeDays,
-          summaryMaxChars: options.itemSummaryMaxChars,
-        });
-        fetched.push(...items);
-        await onSourceResult(id, true);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        log.warn({ source: source.name, reason: message }, 'news source failed');
-        await onSourceResult(id, false, message);
-      }
-    });
+    // Fetch → insert in bounded batches of feeds so peak memory is O(one batch),
+    // not O(all items across the whole registry), as the source set scales up.
+    let itemsFetched = 0;
+    let itemsNew = 0;
+    for (const group of chunk(handles, INGEST_SOURCE_BATCH)) {
+      const batch: FetchedItem[] = [];
 
-    const itemsNew = await newsRepo.insertNew(fetched);
-    return { itemsFetched: fetched.length, itemsNew };
+      await pool(group, options.fetchConcurrency, async ({ id, source }) => {
+        try {
+          const items = await source.fetch({
+            maxAgeDays: options.maxItemAgeDays,
+            summaryMaxChars: options.itemSummaryMaxChars,
+            maxItems: options.maxItemsPerFetch,
+          });
+          // Append per-item (not `push(...items)`): a feed returning very many
+          // items would blow the argument-count limit with a spread.
+          for (const item of items) batch.push(item);
+          await onSourceResult(id, true);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          log.warn({ source: source.name, reason: message }, 'news source failed');
+          await onSourceResult(id, false, message);
+        }
+      });
+
+      itemsFetched += batch.length;
+      itemsNew += await newsRepo.insertNew(batch);
+    }
+
+    return { itemsFetched, itemsNew };
   }
 
   /**
@@ -140,9 +183,9 @@ export class Pipeline {
         return { runId, status: 'skipped', itemsFetched, itemsNew, postsCreated: 0 };
       }
 
-      // 2. Select 2x the digest cap — clustering compresses multi-source
-      // coverage, so more stories fit the same budget. Stories cut by the cap
-      // stay 'new' and roll over to the next run.
+      // 2. Select candidatePoolMultiplier × the digest cap — clustering
+      // compresses multi-source coverage, so more stories fit the same budget.
+      // Stories cut by the cap stay 'new' and roll over to the next run.
       const pending = await newsRepo.selectPending(options.maxItemsPerDigest * options.candidatePoolMultiplier);
       const clusters = clusterItems(pending).slice(0, options.maxItemsPerDigest);
 
@@ -151,6 +194,37 @@ export class Pipeline {
         await runsRepo.finish(runId, { status: 'skipped', itemsFetched, itemsNew });
         log.info({ runId, clusters: clusters.length }, 'pipeline run skipped — not enough new stories');
         return { runId, status: 'skipped', itemsFetched, itemsNew, postsCreated: 0 };
+      }
+
+      // Spend guard 1 — input-token bound: skip before paying if the assembled
+      // prompt would be pathologically large (huge source day / long summaries).
+      // Estimated locally; no count_tokens round-trip.
+      if (options.maxInputTokens > 0) {
+        const estimatedInput = estimateSynthesisInputTokens(clusters);
+        if (estimatedInput > options.maxInputTokens) {
+          await runsRepo.finish(runId, { status: 'skipped', itemsFetched, itemsNew });
+          log.warn(
+            { runId, estimatedInput, maxInputTokens: options.maxInputTokens, clusters: clusters.length },
+            'pipeline run skipped — estimated synthesis input exceeds LLM_MAX_INPUT_TOKENS',
+          );
+          return { runId, status: 'skipped', itemsFetched, itemsNew, postsCreated: 0 };
+        }
+      }
+
+      // Spend guard 2 — daily budget circuit breaker: skip if the last 24h of
+      // runs already spent the budget. Gates on already-spent tokens (not a
+      // prediction of this run), so a stuck cron/retry storm can't keep billing.
+      if (options.dailyTokenBudget > 0) {
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const spent = await runsRepo.tokensUsedSince(since);
+        if (spent >= options.dailyTokenBudget) {
+          await runsRepo.finish(runId, { status: 'skipped', itemsFetched, itemsNew });
+          log.warn(
+            { runId, spent, dailyTokenBudget: options.dailyTokenBudget, since },
+            'pipeline run skipped — 24h token budget reached (LLM_DAILY_TOKEN_BUDGET)',
+          );
+          return { runId, status: 'skipped', itemsFetched, itemsNew, postsCreated: 0 };
+        }
       }
 
       // 3. Synthesize the digest (the expensive call)
@@ -180,13 +254,19 @@ export class Pipeline {
 
       let inputTokens = synthesis.usage.inputTokens;
       let outputTokens = synthesis.usage.outputTokens;
+      let cacheReadTokens = synthesis.usage.cacheReadTokens;
+      let cacheWriteTokens = synthesis.usage.cacheWriteTokens;
 
       // 4a. Persist the canonical digest AND mark items digested atomically. If
       // it fails, items stay 'new' and the whole digest is retried next run —
       // we never mark digested without the digest itself durably stored.
       try {
         const sitePost = await primary.generate(synthesis, clusters);
-        await postsRepo.commitDigest(sitePost, { itemIds, sources: sourceRefs, model: options.model });
+        // Invalid citations shouldn't reach readers: commit as 'needs_review' so
+        // the digest is machine-flagged and stays out of public (published-only)
+        // reads until an operator checks it — rather than silently going live.
+        const commitStatus = invalidRefs.length > 0 ? 'needs_review' : undefined;
+        await postsRepo.commitDigest(sitePost, { itemIds, sources: sourceRefs, model: options.model }, commitStatus);
       } catch (err) {
         throw new Error(`${primary.kind}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
       }
@@ -203,6 +283,8 @@ export class Pipeline {
           postsCreated++;
           inputTokens += post.usage.inputTokens;
           outputTokens += post.usage.outputTokens;
+          cacheReadTokens += post.usage.cacheReadTokens;
+          cacheWriteTokens += post.usage.cacheWriteTokens;
         } catch (err) {
           firstError ??= `${generator.kind}: ${err instanceof Error ? err.message : String(err)}`;
           log.error({ err, generator: generator.kind }, 'post generator failed');
@@ -217,9 +299,16 @@ export class Pipeline {
         postsCreated,
         inputTokens,
         outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
         error: firstError,
       });
-      log.info({ runId, status, postsCreated, inputTokens, outputTokens }, 'pipeline run finished');
+      // Approximate USD cost for operator visibility — logged only, not stored.
+      const estimatedCostUsd = Number(estimateRunCostUsd(inputTokens, outputTokens).toFixed(4));
+      log.info(
+        { runId, status, postsCreated, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, estimatedCostUsd },
+        'pipeline run finished',
+      );
       if (status === 'partial') notify('run.partial', { runId, error: firstError });
       return { runId, status, itemsFetched, itemsNew, postsCreated };
     } catch (err) {
@@ -233,7 +322,12 @@ export class Pipeline {
         itemsNew,
         error: message,
         ...(synthesisUsage
-          ? { inputTokens: synthesisUsage.inputTokens, outputTokens: synthesisUsage.outputTokens }
+          ? {
+              inputTokens: synthesisUsage.inputTokens,
+              outputTokens: synthesisUsage.outputTokens,
+              cacheReadTokens: synthesisUsage.cacheReadTokens,
+              cacheWriteTokens: synthesisUsage.cacheWriteTokens,
+            }
           : {}),
       });
       notify('run.error', { runId, error: message });

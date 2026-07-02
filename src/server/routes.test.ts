@@ -9,7 +9,7 @@ import type { FastifyInstance } from 'fastify';
 
 const { buildApp } = await import('./app.js');
 const { db } = await import('../db/client.js');
-const { posts } = await import('../db/schema.js');
+const { posts, runs } = await import('../db/schema.js');
 
 const AUTH = { authorization: 'Bearer test-secret' };
 let app: FastifyInstance;
@@ -49,8 +49,20 @@ after(async () => {
 });
 
 describe('GET /health', () => {
-  it('reports ok with db check and run introspection', async () => {
+  it('returns a minimal { status } for an anonymous probe (no internals leaked)', async () => {
     const res = await app.inject({ method: 'GET', url: '/health' });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.equal(body.status, 'ok');
+    // Operational internals are for trusted callers only.
+    assert.equal(body.db, undefined);
+    assert.equal(body.pipelineRunning, undefined);
+    assert.equal(body.nextScheduledRun, undefined);
+    assert.equal(body.lastRun, undefined);
+  });
+
+  it('reports the full shape (db check + run introspection) to a trusted caller', async () => {
+    const res = await app.inject({ method: 'GET', url: '/health', headers: AUTH });
     assert.equal(res.statusCode, 200);
     const body = res.json();
     assert.equal(body.status, 'ok');
@@ -272,8 +284,9 @@ describe('engagement events + analytics', () => {
 
   it('aggregates only published-post events at /api/analytics (no draft leak)', async () => {
     // Recorded above: post 2 'view' (published) counts; post 1 'click' was on a
-    // DRAFT, so it is excluded from the public analytics entirely.
-    const res = await app.inject({ method: 'GET', url: '/api/analytics' });
+    // DRAFT, so it is excluded from the analytics entirely. The endpoint is
+    // auth-gated (S5), so the operator reads it with a token.
+    const res = await app.inject({ method: 'GET', url: '/api/analytics', headers: AUTH });
     assert.equal(res.statusCode, 200);
     const body = res.json();
     assert.equal(body.totalEvents, 1);
@@ -356,5 +369,42 @@ describe('PATCH /api/posts/:id (draft editing)', () => {
       res.json().posts.some((p: { id: number }) => p.id === editId),
       'the FTS update trigger picked up the edited body',
     );
+  });
+});
+
+describe('operational read endpoints are auth-gated (S5)', () => {
+  before(async () => {
+    // A finished run carrying a raw error message — the operator sees the run,
+    // but the error text must never be serialized to any client.
+    await db.insert(runs).values({
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      status: 'error',
+      error: 'SQLITE_INTERNAL: secret driver detail must not leak',
+    });
+  });
+
+  for (const url of ['/api/runs', '/api/usage', '/api/analytics']) {
+    it(`401s an anonymous ${url}`, async () => {
+      const res = await app.inject({ method: 'GET', url });
+      assert.equal(res.statusCode, 401);
+    });
+
+    it(`200s a trusted ${url}`, async () => {
+      const res = await app.inject({ method: 'GET', url, headers: AUTH });
+      assert.equal(res.statusCode, 200);
+    });
+  }
+
+  it('redacts the raw runs.error column from /api/runs even for a trusted caller', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/runs', headers: AUTH });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.ok(body.runs.length > 0, 'the seeded error run is returned');
+    const errored = body.runs.find((r: { status: string }) => r.status === 'error');
+    assert.ok(errored, 'the error run is present');
+    assert.equal(errored.error, undefined, 'the raw error text is stripped');
+    // And nowhere in the serialized payload does the secret detail appear.
+    assert.doesNotMatch(res.body, /secret driver detail/);
   });
 });

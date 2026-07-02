@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS runs (
   posts_created INTEGER NOT NULL DEFAULT 0,
   input_tokens INTEGER NOT NULL DEFAULT 0,
   output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'running',
   error TEXT
 );
@@ -130,6 +132,8 @@ function ensureColumn(table: string, column: string, ddl: string): void {
 }
 ensureColumn('runs', 'input_tokens', 'input_tokens INTEGER NOT NULL DEFAULT 0');
 ensureColumn('runs', 'output_tokens', 'output_tokens INTEGER NOT NULL DEFAULT 0');
+ensureColumn('runs', 'cache_read_tokens', 'cache_read_tokens INTEGER NOT NULL DEFAULT 0');
+ensureColumn('runs', 'cache_write_tokens', 'cache_write_tokens INTEGER NOT NULL DEFAULT 0');
 ensureColumn('posts', 'sources', 'sources TEXT');
 ensureColumn('posts', 'prompt_version', 'prompt_version TEXT');
 ensureColumn('posts', 'topics', 'topics TEXT');

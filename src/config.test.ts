@@ -21,6 +21,23 @@ describe('int', () => {
     assert.throws(() => int('X', '-1', 0), /below the minimum/);
     assert.throws(() => int('PORT', '0', 3000, 1), /below the minimum/);
   });
+
+  it('throws above the maximum when a ceiling is given', () => {
+    assert.throws(() => int('FETCH_CONCURRENCY', '100000', 24, 1, 64), /above the maximum/);
+  });
+
+  it('accepts a value at the maximum', () => {
+    assert.equal(int('FETCH_CONCURRENCY', '64', 24, 1, 64), 64);
+  });
+
+  it('accepts a value below the maximum (and at or above min)', () => {
+    assert.equal(int('FETCH_CONCURRENCY', '32', 24, 1, 64), 32);
+  });
+
+  it('does not range-check the fallback even when it exceeds the maximum', () => {
+    assert.equal(int('X', undefined, 100, 0, 10), 100);
+    assert.equal(int('X', '', 100, 0, 10), 100);
+  });
 });
 
 describe('bool', () => {

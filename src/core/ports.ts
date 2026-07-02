@@ -3,6 +3,8 @@ import type { FetchedItem, GeneratedPost, OgCardData, StoryCluster, SynthesisOut
 export interface FetchOptions {
   maxAgeDays: number;
   summaryMaxChars: number;
+  /** Per-feed hard cap on items returned; 0 = unbounded. */
+  maxItems: number;
 }
 
 export interface FeedValidators {

@@ -1,0 +1,23 @@
+{
+  "//": "Coverage runs with `all: true` + `src: [\"src\"]` so EVERY source file is in the denominator, not just files a test happens to import (without this the headline number is hollow — untested files silently vanish). The exclude list below adds three genuinely untestable/type-only entries on top of c8's default test-file excludes (which must be kept, or the *.test.ts files leak into the numerator): src/cli/** are thin operational entry scripts (argv parsing + wiring, run by hand); src/index.ts is server-boot glue (top-level await listen + process signal handlers); src/core/ports.ts is pure TypeScript interface declarations with zero runtime code. Real logic and pure-data fixtures (eval/golden-set.ts, sources/index.ts) are deliberately LEFT IN the denominator. Thresholds are the honestly-measured floor rounded down to the nearest whole percent (~1% headroom); raise them as tests are added, never lower them to go green.",
+  "all": true,
+  "src": ["src"],
+  "reporter": ["text", "lcov"],
+  "check-coverage": true,
+  "statements": 91,
+  "lines": 91,
+  "branches": 87,
+  "functions": 96,
+  "exclude": [
+    "coverage/**",
+    "packages/*/test{,s}/**",
+    "**/*.d.ts",
+    "test{,s}/**",
+    "test{,-*}.{js,cjs,mjs,ts,tsx,jsx}",
+    "**/*{.,-}test.{js,cjs,mjs,ts,tsx,jsx}",
+    "**/__tests__/**",
+    "src/cli/**",
+    "src/index.ts",
+    "src/core/ports.ts"
+  ]
+}

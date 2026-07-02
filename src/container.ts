@@ -9,6 +9,7 @@ import { RunsRepository } from './db/runs-repository.js';
 import { SourcesRepository } from './db/sources-repository.js';
 import { postGenerators } from './generators/index.js';
 import { ClaudeSynthesizer } from './llm/synthesizer.js';
+import { CachingOgRenderer } from './og/caching-renderer.js';
 import { SatoriOgRenderer } from './og/satori-renderer.js';
 import { Pipeline } from './pipeline/pipeline.js';
 import { RssSource } from './sources/rss-source.js';
@@ -19,7 +20,13 @@ export const runsRepo = new RunsRepository();
 export const feedValidatorsRepo = new FeedValidatorsRepository();
 export const eventsRepo = new EventsRepository();
 export const sourcesRepo = new SourcesRepository();
-export const ogRenderer = new SatoriOgRenderer();
+// Wrap the raw satori/resvg renderer in a render-once cache + concurrency
+// semaphore so the OG route can't be used to exhaust CPU (each unchanged post
+// renders once; concurrent misses are bounded).
+export const ogRenderer = new CachingOgRenderer(new SatoriOgRenderer(), {
+  cacheSize: config.og.cacheSize,
+  concurrency: config.og.renderConcurrency,
+});
 
 export const pipeline = new Pipeline({
   // Sources are resolved from the registry at run time (data-driven), so imports
@@ -44,8 +51,11 @@ export const pipeline = new Pipeline({
     minItemsPerDigest: config.pipeline.minItemsPerDigest,
     itemSummaryMaxChars: config.pipeline.itemSummaryMaxChars,
     fetchConcurrency: config.pipeline.fetchConcurrency,
+    maxItemsPerFetch: config.pipeline.maxItemsPerFetch,
     candidatePoolMultiplier: config.pipeline.candidatePoolMultiplier,
     synthesisMode: config.pipeline.synthesisMode,
     model: config.llm.model,
+    maxInputTokens: config.llm.maxInputTokens,
+    dailyTokenBudget: config.llm.dailyTokenBudget,
   },
 });

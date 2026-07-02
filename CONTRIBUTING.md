@@ -35,6 +35,8 @@ move up as tests are added — never lower them to make a commit pass.
 - Everything in the repo is **English**: code, comments, commit messages, docs.
 - Commit messages: imperative subject + body explaining what and why.
   No AI attribution trailers.
+- An `.editorconfig` pins indentation/EOL basics for editors without Prettier
+  integration; Prettier remains the formatting authority (`npm run format`).
 - Architecture is ports & adapters — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
   for the module contract (how to add a news source or an output channel).
 - Work tracking: active items live in [TODO.md](TODO.md); finished work moves to

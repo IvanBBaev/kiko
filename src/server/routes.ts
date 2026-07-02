@@ -4,8 +4,9 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { config } from '../config.js';
 import { eventsRepo, ogRenderer, pipeline, runsRepo } from '../container.js';
 import { db } from '../db/client.js';
-import { newsItems, posts, runs, type Post } from '../db/schema.js';
+import { newsItems, posts, runs, type Post, type Run } from '../db/schema.js';
 import { postToCardData } from '../og/card.js';
+import { ogCacheKey } from '../og/caching-renderer.js';
 import { nextScheduledRun } from '../scheduler.js';
 import { notify } from '../notify.js';
 
@@ -29,6 +30,14 @@ function serializePost(row: Post): Record<string, unknown> {
     aiGenerated: true,
     aiDisclosure: config.aiDisclosure,
   };
+}
+
+/** A run row without the raw `error` column — that text can carry driver/stack
+ *  internals and must never reach a client (operators read the logs for detail). */
+function serializeRun(row: Run): Omit<Run, 'error'> {
+  const { error, ...safe } = row;
+  void error; // referenced only to omit it from the serialized shape
+  return safe;
 }
 
 function xmlEscape(value: string): string {
@@ -80,7 +89,7 @@ const listPostsQuerySchema = {
   type: 'object',
   properties: {
     kind: { type: 'string', enum: ['site', 'linkedin'] },
-    status: { type: 'string', enum: ['draft', 'published'] },
+    status: { type: 'string', enum: ['draft', 'needs_review', 'published'] },
     topic: { type: 'string', maxLength: 40 },
     limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
     offset: { type: 'integer', minimum: 0, default: 0 },
@@ -152,7 +161,7 @@ interface PatchPostBody {
 
 interface ListPostsQuery {
   kind?: 'site' | 'linkedin';
-  status?: 'draft' | 'published';
+  status?: 'draft' | 'needs_review' | 'published';
   topic?: string;
   limit: number;
   offset: number;
@@ -168,9 +177,15 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // Liveness must answer even under a traffic spike, so it is exempt from the
   // rate limiter — otherwise the Docker HEALTHCHECK can 429 and the container
   // is marked unhealthy.
-  app.get('/health', { config: { rateLimit: false } }, async (_req, reply) => {
+  app.get('/health', { config: { rateLimit: false } }, async (req, reply) => {
     try {
+      // The DB round-trip is the real liveness signal (an unreachable DB must
+      // 503 even for anon), so it runs for everyone. Operational internals
+      // (last-run status/age, next cron fire, running flag) are only for a
+      // trusted caller — an anonymous probe gets the minimal { status } so it
+      // can't map the pipeline's activity.
       const lastRun = await runsRepo.latest();
+      if (!isTrusted(req)) return { status: 'ok' };
       return {
         status: 'ok',
         db: 'ok',
@@ -264,14 +279,24 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // could only mis-describe it as a JSON response.
   app.get<{ Params: { id: number } }>(
     '/og/posts/:id.png',
-    { schema: { params: idParamsSchema, hide: true } },
+    {
+      schema: { params: idParamsSchema, hide: true },
+      // Rendering is CPU-heavy; cap this route per-IP tighter than the global
+      // limiter so a flood of cache-missing ids can't exhaust the render pool.
+      // 0 falls back to the global max.
+      ...(config.og.rateLimitMax > 0
+        ? { config: { rateLimit: { max: config.og.rateLimitMax, timeWindow: '1 minute' } } }
+        : {}),
+    },
     async (req, reply) => {
       const [row] = await db.select().from(posts).where(eq(posts.id, req.params.id));
       if (!row) return reply.code(404).send({ error: 'post not found' });
       const trusted = isTrusted(req);
       if (!trusted && row.status !== 'published') return reply.code(404).send({ error: 'post not found' });
 
-      const png = await ogRenderer.render(postToCardData(row));
+      // Cache key includes the render-relevant fields, so an edited/(un)published
+      // post re-renders on its next request instead of serving a stale card.
+      const png = await ogRenderer.render(ogCacheKey(row), postToCardData(row));
       // helmet defaults Cross-Origin-Resource-Policy to same-origin, which would
       // block a browser on the frontend's origin from embedding this <img>.
       void reply.header('Content-Type', 'image/png').header('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -365,7 +390,14 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/posts/:id so a draft's existence never leaks. No PII is stored.
   app.post<{ Params: { id: number }; Body: { type: string; source?: string } }>(
     '/api/posts/:id/events',
-    { schema: { params: idParamsSchema, body: postEventBodySchema } },
+    {
+      schema: { params: idParamsSchema, body: postEventBodySchema },
+      // Tighter per-IP cap than the global limiter: this is the only public write,
+      // so it's the cheapest amplification target. 0 falls back to the global max.
+      ...(config.events.rateLimitMax > 0
+        ? { config: { rateLimit: { max: config.events.rateLimitMax, timeWindow: '1 minute' } } }
+        : {}),
+    },
     async (req, reply) => {
       const [row] = await db.select({ status: posts.status }).from(posts).where(eq(posts.id, req.params.id));
       if (!row) return reply.code(404).send({ error: 'post not found' });
@@ -454,13 +486,16 @@ ${items}
     return reply.code(202).send({ status: 'started' });
   });
 
-  app.get('/api/runs', async () => {
+  app.get('/api/runs', { preHandler: requireAuth }, async () => {
     const rows = await db.select().from(runs).orderBy(desc(runs.id)).limit(20);
-    return { runs: rows };
+    // Even for the (now auth-gated) operator, `runs.error` can carry raw
+    // driver/stack detail; strip it from the serialized shape. Operators read the
+    // status/token columns here; full error text stays in the server logs.
+    return { runs: rows.map(serializeRun) };
   });
 
   // --- Token spend observability ---
-  app.get('/api/usage', async () => {
+  app.get('/api/usage', { preHandler: requireAuth }, async () => {
     const [totals] = await db
       .select({
         posts: sql<number>`count(*)`,
@@ -474,7 +509,7 @@ ${items}
   });
 
   // --- Engagement analytics (feedback loop for tuning content) ---
-  app.get('/api/analytics', async () => {
+  app.get('/api/analytics', { preHandler: requireAuth }, async () => {
     const [totalEvents, funnel, byType, bySource, topPosts] = await Promise.all([
       eventsRepo.total(),
       eventsRepo.funnel(),

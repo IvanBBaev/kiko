@@ -2,6 +2,220 @@
 
 Completed work, newest first. Active items live in [TODO.md](TODO.md).
 
+## 2026-07-02 — Gap-analysis M3: safe to scale (uncommitted)
+
+The third gap-analysis milestone ([docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md),
+[docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md)): the five findings that let
+the source registry grow past a few hundred feeds without crashing, OOMing, or
+silently drifting. All implemented with tests; `npm run check` exit 0, 264/264
+tests, coverage 93/88.67/97.14/93 (all above the T1 floors). **Not committed** —
+session scoped to M3.
+
+- [x] **A1 — chunk the SQLite variable-limited queries** — new pure
+      `core/chunk.ts` (`chunk(items, size)`, throws on `size < 1`). `news-repository.ts`
+      no longer passes every candidate content-hash to a single `inArray(...)` (which
+      throws `too many SQL variables` past ~1000 feeds): the existing-hash lookup and
+      the `insertNew` inserts are chunked at 500, unioning the results under one shared
+      `fetchedAt`. `posts-repository.ts`'s bulk status UPDATE is chunked the same way
+      inside its synchronous transaction. Underpins A2's batching.
+- [x] **A2 — batch ingest so peak memory is O(batch)** — `pipeline.ingest()` now
+      iterates sources in `chunk(handles, INGEST_SOURCE_BATCH)` (50) groups, building a
+      fresh per-group buffer and flushing it through `insertNew` before the next group,
+      so memory no longer scales with (all sources × all items). Added a per-feed
+      `MAX_ITEMS_PER_FETCH` cap (config default 300, 0 = unbounded) threaded through
+      `FetchOptions` → `container` → `pipeline`; `RssSource.fetch` breaks out of the
+      item loop at the cap and warns, so one broken/hostile feed can't dominate a batch.
+      Documented in `.env.example`.
+- [x] **A6 — give `int()` upper bounds** — `int(name, value, fallback, min, max?)`
+      gained an optional `max`: a present value above it fails fast at boot (a fat-finger
+      guard against a resource storm), while an unset/empty value still returns the
+      trusted `fallback` un-range-checked. Applied to `FETCH_CONCURRENCY` (≤ 64) and
+      `LLM_MAX_OUTPUT_TOKENS` (≤ 64000). Four new `config.test.ts` cases cover
+      above-max / at-max / below-max / unset-over-ceiling.
+- [x] **A3 — catch schema drift for real (and fix the live `runs` bug)** — the drift
+      test (`schema-drift.test.ts`) went from a column-name-only set comparison to a full
+      per-column check using drizzle's `getTableConfig` vs `PRAGMA table_info`: name,
+      type (case-insensitive), nullability, and default-presence — the last two skipping
+      the INTEGER-PRIMARY-KEY column, whose rowid-alias reports `notnull=0` /
+      `dflt_value=null` even though drizzle models it as not-null-with-default. It also
+      compares the declared index set (`PRAGMA index_list`, excluding `sqlite_autoindex_*`).
+      Live bug fixed: `runs` now carries `cache_read_tokens`/`cache_write_tokens` (schema + bootstrap DDL + an `ensureColumn` mini-migration), and `pipeline.run()` records
+      per-run cache spend on both the success and error paths. The circuit breaker still
+      deliberately sums only input+output (the non-discounted spend); a new
+      `runs-repository.test.ts` covers the cache round-trip. The single-source fix
+      (drizzle-kit) stays open as R3b, now mitigated by the stronger guard.
+- [x] **A4 — multi-replica: documented as unsupported** — kiko assumes one process
+      (in-memory run lock + 409 + stale-run sweep; SQLite is single-writer), so two
+      replicas would double-run and double-bill. Chose the documentation path over an
+      in-DB lock: a boot-time log line in `index.ts` states the single-instance
+      constraint, the README Railway section and `docs/DEPLOY_RAILWAY.md` spell out
+      "never scale horizontally", and `railway.json` pins `numReplicas: 1`. Corrected a
+      stale README reference to the `RAILWAY_RUN_UID=0` workaround (removed in M2/S1).
+      An actual DB lock (to make horizontal scaling safe) is deferred to the backlog.
+
+## 2026-07-02 — Gap-analysis M2: safe to expose publicly (uncommitted)
+
+The second gap-analysis milestone ([docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md),
+[docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md)): the five findings that gate
+putting the API behind a public URL. All implemented with tests; `npm run check`
+exit 0, 252/252 tests, coverage 92.8/88.62/97.1/92.8 (all above the T1 floors).
+**Not committed** — session scoped to M2.
+
+- [x] **S1 — don't run as root on Railway** — replaced the `RAILWAY_RUN_UID=0`
+      workaround (which ran the whole container as root and negated `USER node`)
+      with a root entrypoint that drops privileges. New `docker-entrypoint.sh`
+      `chown`s `/app/data` then `exec gosu node "$@"`; the `Dockerfile` installs
+      `gosu`, drops the `USER node` line (the container starts as root purely to fix
+      the root-owned mounted volume, then hands off to `node`), and sets
+      `ENTRYPOINT ["docker-entrypoint.sh"]`. `docs/DEPLOY_RAILWAY.md` updated: removed
+      the `RAILWAY_RUN_UID` row, made `API_TOKEN` "required on a public bind", and
+      rewrote the volume-ownership note.
+- [x] **S2 — auth mandatory on a public bind** — new pure, exported
+      `assertAuthConfig({host, token})` / `isPublicBind(host)` in `server/app.ts`;
+      `index.ts` calls it before `buildApp`/`listen`, so the process **refuses to
+      boot** when bound to a non-loopback host without `API_TOKEN` (fail-closed —
+      no more silent no-op auth on a public URL). Added a `HOST` config knob
+      (default `0.0.0.0`; `index.ts` now binds `config.host`) so the error's
+      "bind to localhost" escape hatch is reachable — `HOST=127.0.0.1` runs
+      token-less locally. Documented in `.env.example`.
+- [x] **S5 — stop leaking operational internals** — `/api/runs`, `/api/usage`,
+      `/api/analytics` now `preHandler: requireAuth` (were anonymous); `runs.error`
+      (raw driver/internal detail) redacted via a `serializeRun` that omits the
+      field; `/health` returns only `{status}` to anonymous callers and the full
+      shape to authed ones.
+- [x] **S3 — bound the public write and the expensive render** — (a) a daily
+      `30 3 * * *` retention cron (`startEventsRetention` + `sweepEventsOnce` +
+      `eventsRepo.deleteOlderThan`) prunes `post_events` older than
+      `EVENTS_RETENTION_DAYS` (default 90; `0` disables); (b) a per-IP/min rate limit
+      on the public events write (`EVENTS_RATE_LIMIT_MAX`, default 30); (c) a
+      render-once OG cache — `CachingOgRenderer` wraps the renderer with an
+      insertion-ordered `LruCache` (`OG_CACHE_SIZE`, default 256) keyed by post id +
+      content version, a `Semaphore` (`OG_RENDER_CONCURRENCY`, default 4) bounding
+      concurrent satori/resvg renders, and a per-route rate limit (`OG_RATE_LIMIT_MAX`,
+      default 60).
+- [x] **S4 — block SSRF on imported/fetched feed URLs** — centralized the guard in
+      `core/url.ts`: pure `isBlockedAddress(ip)` (loopback / unspecified / RFC1918 /
+      link-local incl. the `169.254.169.254` metadata IP / IPv6 ULA + link-local +
+      IPv4-mapped), async `assertPublicUrl(raw, {lookup})` (rejects non-`http(s)`
+      schemes before any lookup, resolves via DNS and rejects if **any** resolved
+      address is blocked), and `safeFetch(url, init, {fetch, lookup, maxRedirects})`
+      which follows redirects manually (`redirect: 'manual'`) and re-validates every
+      hop. `rss-source.ts` now fetches through `safeFetch` (304 / etag / timeout
+      behavior preserved); OPML import runs each feed URL through a new async
+      `filterPublicFeeds` (wired into `cli/sources.ts`) so a blocked URL is never
+      persisted. All tests use stubbed lookup/fetch — no real network.
+
+## 2026-07-02 — Gap-analysis M1: make it safe to spend the API key (uncommitted)
+
+The first milestone of the gap-analysis remediation ([docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md),
+[docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md)): the four P0 findings that
+gate the first real `npm run pipeline` against the Anthropic API. All four are
+implemented with tests; `npm run check` exit 0, 203/203 tests, honest coverage
+91.62/88.22/96.55/91.62. **Not committed** — this session was scoped to M1 only.
+
+- [x] **T1 — honest coverage gate** — `test:coverage` ran c8 without `--all`, so
+      never-imported files were invisible and true line coverage was ~83%, not 97%.
+      Moved all c8 config to a new `.c8rc.json` (`all: true`, `src: ["src"]`, text +
+      lcov reporters, `check-coverage`) with an explicit exclude list (c8 defaults +
+      `src/cli/**`, `src/index.ts`, `src/core/ports.ts`) and re-baselined thresholds
+      to the now-honest numbers (statements 91 / lines 91 / branches 87 / functions
+      96). `package.json` `test:coverage` simplified to `c8 node --test`. Also
+      resolves QA-3. The previously-hidden 0% files (`src/eval/golden-set.ts`,
+      `src/sources/index.ts`) are now visible in the report.
+- [x] **L2 — enforce citation validity** — `pipeline.ts` only `log.warn`ed on
+      out-of-range citations and committed the digest anyway. Now, when
+      `findInvalidCitations` returns any refs, the digest is committed as
+      `needs_review` (new `PostStatus`) instead of the schema default `draft`, so it
+      stays out of public (published-only) reads until an operator checks it; the run
+      itself still finishes `ok`. Threaded an optional `status` through
+      `PostsRepository.commitDigest` → `rowValues` (only set when overridden, so the
+      default keeps applying), and added `needs_review` to the trusted-only status
+      query enum in `routes.ts`. Public reads are unchanged (hardcoded `published`).
+- [x] **L3 — input-token bound + daily spend cap** — two spend guards before the
+      expensive synthesis call, both skipping the run (recorded `skipped`, warn
+      logged) and both disabled by `0`: (1) `LLM_MAX_INPUT_TOKENS` (default 30 000)
+      vs a local `estimateSynthesisInputTokens` (~chars/4, over-counts on purpose,
+      no `count_tokens` round-trip); (2) `LLM_DAILY_TOKEN_BUDGET` (default 200 000)
+      as a rolling-24h circuit breaker via a new `RunsRepository.tokensUsedSince(iso)`
+      (`coalesce(sum(input+output), 0)` over `startedAt >= iso`). Wired both knobs
+      through `config.ts` → `container.ts` → `PipelineOptions`. Added a logged-only
+      per-run USD cost estimate (`estimateRunCostUsd`, Opus list prices; no DB
+      column, no billing authority). Documented both knobs in `.env.example` and the
+      README token-spend section (lever 6).
+- [x] **L4 — prompt-injection neutralization** — feed titles/summaries/source names
+      were interpolated raw into the `<news_items>` block. Added an exported
+      `sanitizeUntrusted(text)` that (a) strips C0 control chars (keeping `\t \n \r`)
+      and (b) defuses the delimiter by swapping the angle brackets of any
+      `<news_items>`/`</news_items>` for full-width lookalikes, applied to every
+      untrusted field in `formatClustersForPrompt`. Added a Security clause to the
+      (now exported) `SYNTHESIS_SYSTEM_PROMPT` declaring the block UNTRUSTED DATA,
+      never instructions.
+
+## 2026-07-01 — QA review (full-review cycle 1, QA findings)
+
+Test-integrity pass over the changeset and its suites. Four findings: three
+fixed here (tests added), QA-3 deferred to TODO (coverage-gate blind spot on
+never-imported files — needs a `--all`-vs-CLI-harness policy decision). No
+product code changed in this step.
+
+- [x] **QA-1 — `parseFeedInput` had zero tests** — the content-sniffing entry
+      point (added by ARCH-3) was uncovered (`src/sources/opml.ts:72-73`); a
+      regressed regex would silently route body-only OPML fragments to the
+      line-list parser and import nothing. Added tests: full OPML document with
+      XML declaration, body-only `<outline>` fragment, plain-text fallback.
+- [x] **QA-2 — empty-registry warn branch untested** — the new "unconfigured ≠
+      quiet news day" warning (`src/pipeline/pipeline.ts:83-85`) could be
+      dropped with the gate green. Added an ingest test with an empty source
+      registry asserting the `no enabled sources` warning fires and the run
+      returns 0/0.
+- [x] **QA-4 — multi-trailing-slash collapse unlocked** — `normalizeUrl` strips
+      ALL trailing slashes (`/\/+$/`), but the test only pinned the single-slash
+      case; a `slice(0, -1)` rewrite would pass. Added the `feed//` assertion.
+
+## 2026-07-01 — Dev review (full-review cycle 1, DEV findings)
+
+Implementation-level pass over the same uncommitted changeset (post-architect
+fixes). Two defects, both fixed here; nothing deferred. Rejected as non-defects
+after checking the concrete scenarios: `Number(target)` accepting hex/exponent
+ids (harmless), `reEnable` on an already-enabled source (matches the documented
+contract), a DB error inside ingest's `onSourceResult` (the run cannot succeed
+anyway), single-quote `data-xmlUrl` regex false-positive (not seen in the wild).
+
+- [x] **DEV-1 — stale "2x" comment on the candidate pool** —
+      `src/pipeline/pipeline.ts` said "Select 2x the digest cap" while the code
+      multiplies by the configurable `candidatePoolMultiplier` (default 4, added
+      2026-06-15). Comment reworded to match the code.
+- [x] **DEV-2 — `normalizeUrl` kept the URL fragment** — the doc comment claimed
+      a fragment "can be semantically significant to a feed endpoint", but a
+      fragment is never sent over HTTP, so `…/feed#latest` and `…/feed` are the
+      same feed yet produced two registry rows (double fetch, inflated counts).
+      Now drops the hash (`u.hash = ''`), comment corrected, test added.
+
+## 2026-07-01 — Architect review (full-review cycle 1, ARCH findings)
+
+Deep architecture pass over the uncommitted working-tree changes (URL
+normalization, source re-enable CLI, OPML hardening, scheduler tests, Railway
+deploy). Five findings: three fixed here, two deferred to TODO (ARCH-2 data
+migration, ARCH-5 ingest cap policy). Gate green: 183 tests (+1), coverage
+thresholds held.
+
+- [x] **ARCH-1 — duplicate `UsageTotals` type** — `src/llm/client.ts` declared
+      its own copy of the domain's `UsageTotals` (canonical in
+      `src/core/types.ts`); structurally identical today, drift-prone tomorrow.
+      The adapter now imports the domain type instead of redefining it.
+- [x] **ARCH-3 — format-sniffing policy lived in the CLI, not with the parsers** —
+      `src/cli/sources.ts` decided OPML-vs-line-list itself, so any future import
+      surface (HTTP upload, admin UI) would re-implement the detection. Extracted
+      `parseFeedInput()` into `src/sources/opml.ts` next to the two parsers; the
+      CLI now calls the single entry point.
+- [x] **ARCH-4 — scheduler hard-wired to config/pipeline singletons** — tests had
+      to monkey-patch the singletons with `as unknown as` casts and env-var hacks.
+      Added an additive `SchedulerDeps` injection seam (production boot uses the
+      defaults, so `src/index.ts` is untouched), plus a stale-job reset so a
+      disabled/failed restart never leaves an old job visible to
+      `nextScheduledRun()`. `src/scheduler.test.ts` rewritten to plain dependency
+      injection; new restart-clears-job test.
+
 ## 2026-06-15 — SYNTHESIS_MODE skeleton (none implemented)
 
 From the handoff spec (Section 3.1): a three-state synthesis mode, but only the

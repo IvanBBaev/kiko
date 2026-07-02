@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { normalizeUrl } from '../core/url.js';
 import { db } from './client.js';
 import { sources, type Source } from './schema.js';
 
@@ -15,6 +16,14 @@ export class SourcesRepository {
   /** Enabled sources, oldest first (stable ingest order). */
   async listEnabled(): Promise<Source[]> {
     return this.database.select().from(sources).where(eq(sources.enabled, true)).orderBy(sources.id);
+  }
+
+  /**
+   * Disabled sources, oldest first — visibility into what auto-disable took out
+   * (the `list` CLI surfaces these so a dead/flaky feed can be found and fixed).
+   */
+  async listDisabled(): Promise<Source[]> {
+    return this.database.select().from(sources).where(eq(sources.enabled, false)).orderBy(sources.id);
   }
 
   async count(): Promise<{ total: number; enabled: number }> {
@@ -53,13 +62,41 @@ export class SourcesRepository {
   }
 
   /**
+   * Re-enable a previously auto-disabled source and clear its error state so the
+   * next run fetches it again. Auto-disable has no automatic recovery by design
+   * (a permanently dead feed should stay off), so this is the manual path back —
+   * for a fixed feed, or a transient outage that tripped the threshold across
+   * many sources at once. Returns false if no source has that id.
+   */
+  async reEnable(id: number): Promise<boolean> {
+    const updated = await this.database
+      .update(sources)
+      .set({ enabled: true, errorCount: 0, lastError: null })
+      .where(eq(sources.id, id))
+      .returning({ id: sources.id });
+    return updated.length > 0;
+  }
+
+  /** Re-enable every disabled source at once (recovery after a mass outage); returns the count revived. */
+  async reEnableAll(): Promise<number> {
+    const updated = await this.database
+      .update(sources)
+      .set({ enabled: true, errorCount: 0, lastError: null })
+      .where(eq(sources.enabled, false))
+      .returning({ id: sources.id });
+    return updated.length;
+  }
+
+  /**
    * Insert a source if its URL is new; returns true if inserted, false if the
-   * URL already existed. Idempotent — safe to re-run an import.
+   * URL already existed. The URL is normalized first so trivial variants of the
+   * same feed collapse under the unique constraint. Idempotent — safe to re-run
+   * an import.
    */
   async add({ name, url, kind = 'rss' }: NewSource): Promise<boolean> {
     const inserted = await this.database
       .insert(sources)
-      .values({ name, url, kind, createdAt: new Date().toISOString() })
+      .values({ name, url: normalizeUrl(url), kind, createdAt: new Date().toISOString() })
       .onConflictDoNothing({ target: sources.url })
       .returning({ id: sources.id });
     return inserted.length > 0;

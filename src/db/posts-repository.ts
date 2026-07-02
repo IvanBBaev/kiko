@@ -1,8 +1,16 @@
 import { eq, inArray } from 'drizzle-orm';
+import { chunk } from '../core/chunk.js';
 import { slugify } from '../core/slugify.js';
 import type { GeneratedPost, PostSourceRef } from '../core/types.js';
 import { db } from './client.js';
 import { newsItems, posts } from './schema.js';
+
+/**
+ * Max ids per inArray to stay under SQLite's variable limit — see
+ * NewsRepository. itemIds is small today (bounded by the digest candidate pool)
+ * but chunk anyway for consistency and future safety.
+ */
+const SQLITE_CHUNK = 500;
 
 /** Slugify the LLM-provided slug; fall back to 'post' if nothing usable remains. */
 function baseSlug(raw: string | null): string | null {
@@ -15,6 +23,15 @@ export interface PostMeta {
   sources: PostSourceRef[];
   model: string;
 }
+
+/**
+ * Post lifecycle status. `draft` (schema default) and `published` are the normal
+ * states; `needs_review` machine-flags a digest that failed an automated quality
+ * check (e.g. out-of-range citations) so it stays out of public reads until a
+ * human looks at it. Public endpoints filter to `published`, so both `draft` and
+ * `needs_review` are hidden — the distinction is for operators, not readers.
+ */
+export type PostStatus = 'draft' | 'needs_review' | 'published';
 
 /** Persistence for generated posts (any kind). */
 export class PostsRepository {
@@ -35,7 +52,7 @@ export class PostsRepository {
     return row ?? null;
   }
 
-  private rowValues(post: GeneratedPost, meta: PostMeta, slug: string | null) {
+  private rowValues(post: GeneratedPost, meta: PostMeta, slug: string | null, status?: PostStatus) {
     return {
       kind: post.kind,
       title: post.title,
@@ -54,6 +71,9 @@ export class PostsRepository {
       cacheReadTokens: post.usage.cacheReadTokens,
       cacheWriteTokens: post.usage.cacheWriteTokens,
       createdAt: new Date().toISOString(),
+      // Only set status when the caller overrides it, so the schema default
+      // ('draft') keeps applying for the common path.
+      ...(status ? { status } : {}),
     };
   }
 
@@ -74,7 +94,7 @@ export class PostsRepository {
    * duplicating the digest on the next run. better-sqlite3 transactions are
    * synchronous, so the whole body runs inside one BEGIN/COMMIT.
    */
-  async commitDigest(post: GeneratedPost, meta: PostMeta): Promise<number> {
+  async commitDigest(post: GeneratedPost, meta: PostMeta, status?: PostStatus): Promise<number> {
     return this.database.transaction((tx) => {
       const base = baseSlug(post.slug);
       let slug: string | null = null;
@@ -89,11 +109,12 @@ export class PostsRepository {
       }
       const inserted = tx
         .insert(posts)
-        .values(this.rowValues(post, meta, slug))
+        .values(this.rowValues(post, meta, slug, status))
         .returning({ id: posts.id })
         .all();
-      if (meta.itemIds.length > 0) {
-        tx.update(newsItems).set({ status: 'digested' }).where(inArray(newsItems.id, meta.itemIds)).run();
+      // One UPDATE per chunk, all inside this synchronous transaction.
+      for (const group of chunk(meta.itemIds, SQLITE_CHUNK)) {
+        tx.update(newsItems).set({ status: 'digested' }).where(inArray(newsItems.id, group)).run();
       }
       return inserted[0]!.id;
     });

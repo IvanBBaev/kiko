@@ -13,6 +13,7 @@ const { NewsRepository } = await import('../db/news-repository.js');
 const { PostsRepository } = await import('../db/posts-repository.js');
 const { RunsRepository } = await import('../db/runs-repository.js');
 const { Pipeline } = await import('./pipeline.js');
+const { log } = await import('../log.js');
 
 const usage = (input: number, output: number): UsageTotals => ({
   inputTokens: input,
@@ -78,29 +79,41 @@ const failingGenerator: PostGenerator = {
   },
 };
 
+interface PipelineOverrides {
+  synthesizer?: typeof fakeSynthesizer;
+  runsRepo?: InstanceType<typeof RunsRepository>;
+  maxInputTokens?: number;
+  dailyTokenBudget?: number;
+}
+
 function makePipeline(
   sources: NewsSource[],
   generators: PostGenerator[],
   minItems = 2,
   synthesisMode: 'none' | 'local' | 'anthropic' = 'anthropic',
+  overrides: PipelineOverrides = {},
 ) {
   return new Pipeline({
     listSources: async () => sources.map((source, i) => ({ id: i + 1, source })),
     onSourceResult: async () => {},
-    synthesizer: fakeSynthesizer,
+    synthesizer: overrides.synthesizer ?? fakeSynthesizer,
     generators,
     newsRepo: new NewsRepository(),
     postsRepo: new PostsRepository(),
-    runsRepo: new RunsRepository(),
+    runsRepo: overrides.runsRepo ?? new RunsRepository(),
     options: {
       maxItemAgeDays: 3,
       maxItemsPerDigest: 10,
       minItemsPerDigest: minItems,
       itemSummaryMaxChars: 400,
       fetchConcurrency: 8,
+      maxItemsPerFetch: 0,
       candidatePoolMultiplier: 2,
       synthesisMode,
       model: 'fake-model',
+      // 0 disables both spend guards by default so existing tests are unaffected.
+      maxInputTokens: overrides.maxInputTokens ?? 0,
+      dailyTokenBudget: overrides.dailyTokenBudget ?? 0,
     },
   });
 }
@@ -119,6 +132,25 @@ describe('Pipeline', () => {
     assert.equal(first.itemsNew, 2);
     const second = await pipeline.ingest();
     assert.equal(second.itemsNew, 0);
+  });
+
+  it('warns when the enabled-source registry is empty (unconfigured, not a quiet day)', async () => {
+    await resetDb();
+    const warns: string[] = [];
+    const savedWarn = log.warn;
+    log.warn = (msg: unknown) => {
+      warns.push(String(msg));
+    };
+    try {
+      const result = await makePipeline([], [okGenerator('site')]).ingest();
+      assert.deepEqual(result, { itemsFetched: 0, itemsNew: 0 });
+      assert.ok(
+        warns.some((m) => m.includes('no enabled sources')),
+        'points the operator at seeding/re-enabling instead of skipping silently',
+      );
+    } finally {
+      log.warn = savedWarn;
+    }
   });
 
   it('skips the run (no synthesis) below the min-stories guard', async () => {
@@ -269,5 +301,78 @@ describe('Pipeline', () => {
     await resetDb();
     const pipeline = makePipeline([fakeSource([fetchedItem(1)])], [okGenerator('site')], 2, 'local');
     await assert.rejects(() => pipeline.run(), /not implemented/);
+  });
+
+  it('digest with out-of-range citations is committed as needs_review (not published, distinct from draft)', async () => {
+    await resetDb();
+    // 3 clusters but the body cites [99] — an out-of-range reference.
+    const badSynthesizer = {
+      async synthesize(): Promise<SynthesisOutcome> {
+        return {
+          post: { title: 'Digest', slug: 'digest', summary: 'sum', body: 'claim [99]', topics: ['models'] },
+          usage: usage(1000, 500),
+          promptVersion: 'test-v1',
+        };
+      },
+    };
+    const pipeline = makePipeline(
+      [fakeSource([fetchedItem(1), fetchedItem(2), fetchedItem(3)])],
+      [okGenerator('site')],
+      2,
+      'anthropic',
+      { synthesizer: badSynthesizer },
+    );
+    const result = await pipeline.run();
+    assert.equal(result.status, 'ok', 'the run still completes — it is machine-flagged, not failed');
+
+    const [post] = await db.select().from(posts);
+    assert.equal(post!.status, 'needs_review', 'flagged for review, not the default draft');
+    assert.notEqual(post!.status, 'published', 'must never go live with invalid citations');
+  });
+
+  it('spend guard: skips the run when estimated synthesis input exceeds LLM_MAX_INPUT_TOKENS', async () => {
+    await resetDb();
+    // A tiny bound the assembled prompt (system prompt + clusters) always exceeds.
+    const pipeline = makePipeline(
+      [fakeSource([fetchedItem(1), fetchedItem(2), fetchedItem(3)])],
+      [okGenerator('site')],
+      2,
+      'anthropic',
+      { maxInputTokens: 1 },
+    );
+    const result = await pipeline.run();
+    assert.equal(result.status, 'skipped');
+    assert.equal(result.postsCreated, 0);
+    assert.equal((await db.select().from(posts)).length, 0, 'no post, no synthesis paid');
+
+    const [run] = await db.select().from(runs);
+    assert.equal(run!.status, 'skipped');
+    assert.equal(run!.inputTokens, 0, 'no tokens spent — skipped before the API call');
+  });
+
+  it('spend guard: skips the run when the 24h token budget is already spent', async () => {
+    await resetDb();
+    // Seed a recent finished run that already spent the whole budget.
+    const runsRepo = new RunsRepository();
+    const seededId = await runsRepo.start();
+    await runsRepo.finish(seededId, { status: 'ok', inputTokens: 150_000, outputTokens: 60_000 });
+
+    const pipeline = makePipeline(
+      [fakeSource([fetchedItem(1), fetchedItem(2), fetchedItem(3)])],
+      [okGenerator('site')],
+      2,
+      'anthropic',
+      { runsRepo, dailyTokenBudget: 200_000 },
+    );
+    const result = await pipeline.run();
+    assert.equal(result.status, 'skipped', 'budget already reached — no new synthesis');
+    assert.equal(result.postsCreated, 0);
+    assert.equal((await db.select().from(posts)).length, 0);
+
+    // The new run row is 'skipped' with no additional spend recorded.
+    const runRows = await db.select().from(runs);
+    const newRun = runRows.find((r) => r.id !== seededId);
+    assert.equal(newRun!.status, 'skipped');
+    assert.equal(newRun!.inputTokens, 0);
   });
 });

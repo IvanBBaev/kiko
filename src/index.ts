@@ -3,8 +3,17 @@ import { pipeline, runsRepo } from './container.js';
 import { sqlite, sweepInterruptedRuns } from './db/client.js';
 import { hasAnthropicCredentials } from './llm/client.js';
 import { shouldCatchUp } from './pipeline/catch-up.js';
-import { buildApp } from './server/app.js';
-import { startScheduler } from './scheduler.js';
+import { assertAuthConfig, buildApp } from './server/app.js';
+import { startEventsRetention, startScheduler } from './scheduler.js';
+
+// The bind host for the HTTP listener. Kept as a variable (not inlined into
+// listen) so the fail-closed auth check below sees exactly what we bind to.
+// HOST=127.0.0.1 binds loopback only — the supported token-less local mode.
+const HOST = config.host;
+
+// Fail closed BEFORE anything is scheduled or a socket is opened: a public bind
+// without API_TOKEN would leave mutating endpoints unauthenticated.
+assertAuthConfig({ host: HOST, token: config.apiToken });
 
 const app = await buildApp();
 
@@ -12,7 +21,16 @@ const app = await buildApp();
 // at db module load) so CLIs that share the database don't touch a live run.
 sweepInterruptedRuns();
 
+// Single-instance is a hard constraint, not a recommendation: the pipeline run
+// lock is in-process (in-memory) and SQLite is single-writer, so a second
+// replica has no shared lock and would corrupt/serialize writes. Surface it at
+// boot so an accidental scale-out is visible in the logs. See docs/DEPLOY_RAILWAY.md.
+app.log.info(
+  'kiko must run as a SINGLE INSTANCE (single writer) — the run lock is in-process and SQLite is single-writer; do not scale horizontally. See docs/DEPLOY_RAILWAY.md',
+);
+
 const job = startScheduler(app.log);
+const retentionJob = startEventsRetention(app.log);
 
 // Only the anthropic synthesis mode needs API credentials; `none` (ingest only)
 // and the not-yet-built `local` do not.
@@ -24,8 +42,9 @@ if (config.pipeline.scheduleEnabled && synthesisNeedsCreds && !hasAnthropicCrede
 }
 
 // Mutating endpoints (publish/unpublish, draft edit, regenerate, pipeline run)
-// are unauthenticated unless API_TOKEN is set. Fine for local/trusted use, but a
-// public deploy without it lets anyone rewrite or publish content.
+// are unauthenticated unless API_TOKEN is set. A public bind without a token is
+// already refused above (assertAuthConfig), so reaching here token-less means a
+// local bind — still worth a warning for the operator running it.
 if (!config.apiToken) {
   app.log.warn(
     'API_TOKEN is not set — publish/unpublish/edit/regenerate/pipeline endpoints are UNAUTHENTICATED. Set API_TOKEN before exposing kiko publicly.',
@@ -55,6 +74,7 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   app.log.info(`${signal} received — shutting down`);
   job?.stop();
+  retentionJob?.stop();
   await app.close();
 
   // Give an in-flight pipeline run a grace window to finish persisting
@@ -78,7 +98,7 @@ process.once('SIGINT', () => void shutdown('SIGINT'));
 process.once('SIGTERM', () => void shutdown('SIGTERM'));
 
 try {
-  await app.listen({ port: config.port, host: '0.0.0.0' });
+  await app.listen({ port: config.port, host: HOST });
 } catch (err) {
   app.log.error(err);
   process.exit(1);

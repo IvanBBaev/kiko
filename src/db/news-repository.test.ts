@@ -22,6 +22,30 @@ describe('NewsRepository.insertNew', () => {
     assert.equal(inserted, 1, 'second same-url item is dropped explicitly, not silently by SQLite');
     assert.equal((await db.select().from(newsItems)).length, 1);
   });
+
+  it('chunks a batch larger than the SQLite variable limit without dropping rows', async () => {
+    await db.delete(newsItems);
+    const repo = new NewsRepository();
+
+    // > 500 distinct items so both the existence-check SELECT and the INSERT
+    // span multiple chunks; a single unchunked query would risk 'too many SQL
+    // variables' as the source registry grows.
+    const first = Array.from({ length: 1200 }, (_, i) =>
+      item({ url: `https://x/${i}`, title: `t${i}`, contentHash: `h${i}` }),
+    );
+    const inserted = await repo.insertNew(first);
+    assert.equal(inserted, 1200, 'every item inserted, none lost across chunk boundaries');
+    assert.equal((await db.select().from(newsItems)).length, 1200);
+
+    // A second call that overlaps the first must dedupe across chunks: the 1200
+    // already-stored hashes are skipped, only the 400 new ones are inserted.
+    const second = Array.from({ length: 1600 }, (_, i) =>
+      item({ url: `https://x/${i}`, title: `t${i}`, contentHash: `h${i}` }),
+    );
+    const insertedSecond = await repo.insertNew(second);
+    assert.equal(insertedSecond, 400, 'cross-chunk existence check skips the 1200 already-inserted hashes');
+    assert.equal((await db.select().from(newsItems)).length, 1600);
+  });
 });
 
 describe('NewsRepository.selectPending', () => {

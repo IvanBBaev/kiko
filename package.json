@@ -19,7 +19,7 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "NODE_OPTIONS=--import=tsx node --test \"src/**/*.test.ts\"",
-    "test:coverage": "NODE_OPTIONS=--import=tsx c8 -r text -r lcov --check-coverage --statements 85 --lines 85 --branches 80 --functions 88 node --test \"src/**/*.test.ts\"",
+    "test:coverage": "NODE_OPTIONS=--import=tsx c8 node --test \"src/**/*.test.ts\"",
     "check": "npm run build && npm run typecheck && npm run lint && npm run format:check && npm run test:coverage",
     "lint": "eslint src",
     "format": "prettier --write .",

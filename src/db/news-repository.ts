@@ -1,8 +1,17 @@
 import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { chunk } from '../core/chunk.js';
 import type { FetchedItem } from '../core/types.js';
 import { log } from '../log.js';
 import { db } from './client.js';
 import { newsItems, type NewsItem } from './schema.js';
+
+/**
+ * Max rows/values per SQLite parameterized query. An INSERT binds
+ * columns × rows variables (~9 columns × 500 rows ≈ 4500), safely under the
+ * modern SQLITE_MAX_VARIABLE_NUMBER (32766); an inArray binds one per value.
+ * Stays well clear of the historical 999 limit too, with margin for growth.
+ */
+const SQLITE_CHUNK = 500;
 
 /** Persistence for raw news items: batch dedupe + insert, selection, status. */
 export class NewsRepository {
@@ -37,28 +46,40 @@ export class NewsRepository {
     const candidates = [...byHash.values()];
     if (candidates.length === 0) return 0;
 
-    const existing = await this.database
-      .select({ hash: newsItems.contentHash })
-      .from(newsItems)
-      .where(
-        inArray(
-          newsItems.contentHash,
-          candidates.map((c) => c.contentHash),
-        ),
-      );
-    const existingHashes = new Set(existing.map((r) => r.hash));
+    // Chunk the existence check: one SELECT per group of hashes, unioned into a
+    // single set — a single inArray over the whole batch can exceed SQLite's
+    // variable limit as the source registry grows.
+    const existingHashes = new Set<string>();
+    for (const group of chunk(candidates, SQLITE_CHUNK)) {
+      const existing = await this.database
+        .select({ hash: newsItems.contentHash })
+        .from(newsItems)
+        .where(
+          inArray(
+            newsItems.contentHash,
+            group.map((c) => c.contentHash),
+          ),
+        );
+      for (const r of existing) existingHashes.add(r.hash);
+    }
 
     const fresh = candidates.filter((c) => !existingHashes.has(c.contentHash));
     if (fresh.length === 0) return 0;
 
+    // One shared fetch timestamp across all chunks, so a multi-chunk batch keeps
+    // the same fetchedAt it would have had as a single insert.
     const fetchedAt = new Date().toISOString();
-    const inserted = await this.database
-      .insert(newsItems)
-      .values(fresh.map((item) => ({ ...item, fetchedAt })))
-      .onConflictDoNothing({ target: newsItems.url })
-      .returning({ id: newsItems.id });
+    let insertedCount = 0;
+    for (const group of chunk(fresh, SQLITE_CHUNK)) {
+      const inserted = await this.database
+        .insert(newsItems)
+        .values(group.map((item) => ({ ...item, fetchedAt })))
+        .onConflictDoNothing({ target: newsItems.url })
+        .returning({ id: newsItems.id });
+      insertedCount += inserted.length;
+    }
 
-    return inserted.length;
+    return insertedCount;
   }
 
   /**

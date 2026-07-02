@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from '../config.js';
+import type { UsageTotals } from '../core/types.js';
 
 let client: Anthropic | null = null;
 
@@ -18,13 +19,6 @@ export function getAnthropicClient(): Anthropic {
 
 export function hasAnthropicCredentials(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
-}
-
-export interface UsageTotals {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
 }
 
 export function extractUsage(usage: Anthropic.Usage): UsageTotals {

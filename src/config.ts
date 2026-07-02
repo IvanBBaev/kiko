@@ -7,10 +7,13 @@ try {
 
 /**
  * Strict integer env parsing: a present-but-invalid value is a config error, not
- * a silent default. Rejects non-integers and anything below `min` (default 0) —
- * every numeric knob here is a non-negative count/limit/port.
+ * a silent default. Rejects non-integers, anything below `min` (default 0), and —
+ * when `max` is given — anything above it, so a fat-fingered value fails fast at
+ * boot instead of spawning a resource storm. Every numeric knob here is a
+ * non-negative count/limit/port. An unset/empty value returns `fallback` without
+ * range-checking — fallbacks are trusted constants.
  */
-export function int(name: string, value: string | undefined, fallback: number, min = 0): number {
+export function int(name: string, value: string | undefined, fallback: number, min = 0, max?: number): number {
   if (value === undefined || value === '') return fallback;
   const n = Number(value);
   if (!Number.isInteger(n)) {
@@ -18,6 +21,9 @@ export function int(name: string, value: string | undefined, fallback: number, m
   }
   if (n < min) {
     throw new Error(`Invalid ${name}: ${n} is below the minimum ${min}`);
+  }
+  if (max !== undefined && n > max) {
+    throw new Error(`Invalid ${name}: ${n} is above the maximum ${max}`);
   }
   return n;
 }
@@ -74,6 +80,11 @@ const baseLanguage = process.env.POSTS_LANGUAGE ?? 'en';
 
 export const config = {
   port: int('PORT', process.env.PORT, 3000, 1),
+  // Bind address for the HTTP listener. Defaults to all interfaces (0.0.0.0) for
+  // container/hosted use; set HOST=127.0.0.1 to bind loopback only, which is the
+  // supported way to run token-less locally (a public bind without API_TOKEN is
+  // refused at boot — see assertAuthConfig).
+  host: process.env.HOST?.trim() || '0.0.0.0',
   dbPath: process.env.DB_PATH ?? './data/kiko.db',
   logLevel: oneOf('LOG_LEVEL', process.env.LOG_LEVEL, LOG_LEVELS, 'info'),
 
@@ -117,19 +128,64 @@ export const config = {
     maxItemsPerDigest: int('MAX_ITEMS_PER_DIGEST', process.env.MAX_ITEMS_PER_DIGEST, 15, 1),
     minItemsPerDigest: int('MIN_ITEMS_PER_DIGEST', process.env.MIN_ITEMS_PER_DIGEST, 3, 1),
     itemSummaryMaxChars: int('ITEM_SUMMARY_MAX_CHARS', process.env.ITEM_SUMMARY_MAX_CHARS, 400, 1),
-    /** Max feeds fetched at once — bounds load across a large source set. */
-    fetchConcurrency: int('FETCH_CONCURRENCY', process.env.FETCH_CONCURRENCY, 24, 1),
+    /** Per-feed hard cap on items returned from one fetch — guards one broken/hostile
+     *  feed from dominating an ingest batch. 0 = unbounded. */
+    maxItemsPerFetch: int('MAX_ITEMS_PER_FETCH', process.env.MAX_ITEMS_PER_FETCH, 300, 1),
+    /** Max feeds fetched at once — bounds load across a large source set. Ceiling 64
+     *  is a fat-finger guard (not an exact limit) against a resource storm. */
+    fetchConcurrency: int('FETCH_CONCURRENCY', process.env.FETCH_CONCURRENCY, 24, 1, 64),
     /** Consecutive fetch failures before a source is auto-disabled. */
     sourceDisableThreshold: int('SOURCE_DISABLE_THRESHOLD', process.env.SOURCE_DISABLE_THRESHOLD, 10, 1),
     /** Candidate pool = MAX_ITEMS_PER_DIGEST × this (wider window at many sources). */
     candidatePoolMultiplier: int('CANDIDATE_POOL_MULTIPLIER', process.env.CANDIDATE_POOL_MULTIPLIER, 4, 1),
   },
 
+  events: {
+    /**
+     * Retention window (days) for `post_events`. A daily cron deletes rows older
+     * than this, bounding the unbounded public write endpoint so the table can't
+     * grow forever. 0 disables the sweep (keep everything).
+     */
+    retentionDays: int('EVENTS_RETENTION_DAYS', process.env.EVENTS_RETENTION_DAYS, 90),
+    /**
+     * Per-minute rate limit for the public POST events endpoint, per client IP —
+     * a tighter cap than the global limiter so telemetry writes can't be used to
+     * amplify DB load. 0 falls back to the global RATE_LIMIT_MAX.
+     */
+    rateLimitMax: int('EVENTS_RATE_LIMIT_MAX', process.env.EVENTS_RATE_LIMIT_MAX, 30),
+  },
+
+  og: {
+    /** LRU capacity for rendered OG PNGs (keyed by post id + version). 0 disables. */
+    cacheSize: int('OG_CACHE_SIZE', process.env.OG_CACHE_SIZE, 256),
+    /** Max concurrent satori/resvg renders — a CPU semaphore so a burst of cache
+     *  misses can't pin every core. Below 1 is meaningless, so min 1. */
+    renderConcurrency: int('OG_RENDER_CONCURRENCY', process.env.OG_RENDER_CONCURRENCY, 4, 1),
+    /** Per-minute rate limit for the OG render route, per client IP. 0 → global. */
+    rateLimitMax: int('OG_RATE_LIMIT_MAX', process.env.OG_RATE_LIMIT_MAX, 60),
+  },
+
   llm: {
     model: process.env.ANTHROPIC_MODEL ?? 'claude-opus-4-8',
     effort,
     // Adaptive-thinking tokens count toward max_tokens — keep generous headroom.
-    maxOutputTokens: int('LLM_MAX_OUTPUT_TOKENS', process.env.LLM_MAX_OUTPUT_TOKENS, 16000),
+    // Ceiling 64000 is a fat-finger guard (not an exact API limit), min stays 0.
+    maxOutputTokens: int('LLM_MAX_OUTPUT_TOKENS', process.env.LLM_MAX_OUTPUT_TOKENS, 16000, 0, 64000),
+    /**
+     * Pre-flight guard: skip the run (no API call) if the *estimated* input
+     * tokens of the assembled synthesis prompt exceed this. Guards against a
+     * pathological day (huge source set / very long summaries) burning a giant
+     * input bill. Estimated locally (~chars/4), so keep some slack over the real
+     * count. 0 disables the check.
+     */
+    maxInputTokens: int('LLM_MAX_INPUT_TOKENS', process.env.LLM_MAX_INPUT_TOKENS, 30_000),
+    /**
+     * Rolling-24h token budget across runs (input + output). Before synthesizing,
+     * if tokens already spent in the last 24h reach this, the run is skipped — a
+     * circuit breaker against a stuck cron / retry storm draining the account.
+     * 0 disables the check.
+     */
+    dailyTokenBudget: int('LLM_DAILY_TOKEN_BUDGET', process.env.LLM_DAILY_TOKEN_BUDGET, 200_000),
     /** Per-request timeout; synthesis with adaptive thinking can run minutes. */
     timeoutMs: int('LLM_TIMEOUT_MS', process.env.LLM_TIMEOUT_MS, 600_000),
     maxRetries: int('LLM_MAX_RETRIES', process.env.LLM_MAX_RETRIES, 3),

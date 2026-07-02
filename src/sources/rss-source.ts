@@ -2,6 +2,7 @@ import Parser from 'rss-parser';
 import { contentHash } from '../core/dedupe.js';
 import type { FeedValidators, FeedValidatorStore, FetchOptions, NewsSource } from '../core/ports.js';
 import type { FetchedItem } from '../core/types.js';
+import { safeFetch } from '../core/url.js';
 import { log } from '../log.js';
 
 export function stripHtml(html: string): string {
@@ -47,7 +48,7 @@ export class RssSource implements NewsSource {
     private readonly validatorStore: FeedValidatorStore = defaultStore,
   ) {}
 
-  async fetch({ maxAgeDays, summaryMaxChars }: FetchOptions): Promise<FetchedItem[]> {
+  async fetch({ maxAgeDays, summaryMaxChars, maxItems }: FetchOptions): Promise<FetchedItem[]> {
     const headers: Record<string, string> = {
       'User-Agent': USER_AGENT,
       Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
@@ -56,9 +57,11 @@ export class RssSource implements NewsSource {
     if (validators?.etag) headers['If-None-Match'] = validators.etag;
     if (validators?.lastModified) headers['If-Modified-Since'] = validators.lastModified;
 
-    const response = await fetch(this.feedUrl, {
+    // SSRF guard: validate the feed URL and re-validate every redirect hop
+    // (safeFetch follows redirects manually), so neither the URL nor a
+    // Location header can point us at loopback/private/metadata addresses.
+    const response = await safeFetch(this.feedUrl, {
       headers,
-      redirect: 'follow',
       signal: AbortSignal.timeout(15_000),
     });
 
@@ -82,6 +85,13 @@ export class RssSource implements NewsSource {
     const items: FetchedItem[] = [];
 
     for (const item of feed.items ?? []) {
+      // Per-feed safety bound: one hostile/broken feed must not inflate the batch
+      // without limit. Best-effort (feed order is not guaranteed sorted).
+      if (maxItems > 0 && items.length >= maxItems) {
+        log.warn({ source: this.name, cap: maxItems }, 'feed truncated at MAX_ITEMS_PER_FETCH');
+        break;
+      }
+
       const title = item.title?.trim();
       const url = item.link?.trim();
       if (!title || !url) continue;
