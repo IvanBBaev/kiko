@@ -19,6 +19,7 @@ serves them over a REST API (the site consuming it is a separate, future project
 - [Requirements](#requirements)
 - [Token-spend design](#token-spend-design-why-its-built-this-way)
 - [Documentation](#documentation)
+- [Support](#support)
 - [License](#license)
 
 ## Architecture
@@ -322,6 +323,23 @@ on every push to `main`; preview locally with `npm run docs:dev`).
 | [CONTRIBUTING.md](CONTRIBUTING.md)                   | Dev setup, quality gates, conventions          |
 | [CHANGELOG.md](CHANGELOG.md)                         | Notable changes (keep-a-changelog)             |
 | [TODO.md](TODO.md) / [DONE.md](DONE.md)              | Active work / completed history                |
+
+## Support
+
+This project is built and maintained in my own time. If it saves you or your team
+time, please consider supporting its continued development — sponsorship directly
+funds new features, fixes and maintenance.
+
+- **[GitHub Sponsors](https://github.com/sponsors/IvanBBaev)** — one-off or
+  recurring, with no platform fee taken out (the preferred option).
+- **[Ko-fi](https://ko-fi.com/ivanbbaev)** — quick one-off support; it also
+  accepts **PayPal**, so it's the fallback for anyone without a GitHub account.
+- **[Donate (Donatree)](https://donatr.ee/ivanbbaev/)** — a no-account donation
+  page (card, PayPal and more) for a one-off tip.
+
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/IvanBBaev)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-ff5e5b?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/ivanbbaev)
+[![Donate via Donatree](https://img.shields.io/badge/Donate-Donatree-22c55e?style=flat-square&logo=liberapay&logoColor=white)](https://donatr.ee/ivanbbaev/)
 
 ## License
 
