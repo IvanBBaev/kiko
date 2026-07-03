@@ -18,6 +18,22 @@ function baseSlug(raw: string | null): string | null {
   return slugify(raw) || 'post';
 }
 
+/**
+ * Collision-numbering rule for slugs: return `base`, else the first `base-N`
+ * (N from 2) for which `taken(slug)` is false. Digest slugs recur daily and
+ * derived channels can collide, so both the async `insert` path and the
+ * synchronous `commitDigest` transaction funnel through this single rule.
+ * `taken` is synchronous — better-sqlite3 queries resolve synchronously, so this
+ * works identically inside and outside a transaction.
+ */
+function nextFreeSlug(base: string, taken: (slug: string) => boolean): string {
+  let slug = base;
+  for (let n = 2; taken(slug); n++) {
+    slug = `${base}-${n}`;
+  }
+  return slug;
+}
+
 export interface PostMeta {
   itemIds: number[];
   sources: PostSourceRef[];
@@ -26,9 +42,10 @@ export interface PostMeta {
 
 /**
  * Post lifecycle status. `draft` (schema default) and `published` are the normal
- * states; `needs_review` machine-flags a digest that failed an automated quality
- * check (e.g. out-of-range citations) so it stays out of public reads until a
- * human looks at it. Public endpoints filter to `published`, so both `draft` and
+ * states; `needs_review` machine-flags a post that failed an automated quality
+ * check (e.g. a digest with out-of-range citations, or a LinkedIn post over the
+ * platform's hard character limit) so it stays out of public reads until a human
+ * looks at it. Public endpoints filter to `published`, so both `draft` and
  * `needs_review` are hidden — the distinction is for operators, not readers.
  */
 export type PostStatus = 'draft' | 'needs_review' | 'published';
@@ -39,12 +56,11 @@ export class PostsRepository {
 
   /** Digest posts recur daily — same-topic slugs collide across runs. */
   async ensureUniqueSlug(base: string): Promise<string> {
-    let slug = base;
-    for (let n = 2; ; n++) {
-      const existing = await this.database.select({ id: posts.id }).from(posts).where(eq(posts.slug, slug)).limit(1);
-      if (existing.length === 0) return slug;
-      slug = `${base}-${n}`;
-    }
+    return nextFreeSlug(
+      base,
+      (slug) =>
+        this.database.select({ id: posts.id }).from(posts).where(eq(posts.slug, slug)).limit(1).all().length > 0,
+    );
   }
 
   async findById(id: number): Promise<typeof posts.$inferSelect | null> {
@@ -77,12 +93,12 @@ export class PostsRepository {
     };
   }
 
-  async insert(post: GeneratedPost, meta: PostMeta): Promise<number> {
+  async insert(post: GeneratedPost, meta: PostMeta, status?: PostStatus): Promise<number> {
     const base = baseSlug(post.slug);
     const slug = base ? await this.ensureUniqueSlug(base) : null;
     const [inserted] = await this.database
       .insert(posts)
-      .values(this.rowValues(post, meta, slug))
+      .values(this.rowValues(post, meta, slug, status))
       .returning({ id: posts.id });
     return inserted!.id;
   }
@@ -97,16 +113,12 @@ export class PostsRepository {
   async commitDigest(post: GeneratedPost, meta: PostMeta, status?: PostStatus): Promise<number> {
     return this.database.transaction((tx) => {
       const base = baseSlug(post.slug);
-      let slug: string | null = null;
-      if (base) {
-        let current = base;
-        for (let n = 2; ; n++) {
-          const taken = tx.select({ id: posts.id }).from(posts).where(eq(posts.slug, current)).limit(1).all();
-          if (taken.length === 0) break;
-          current = `${base}-${n}`;
-        }
-        slug = current;
-      }
+      const slug = base
+        ? nextFreeSlug(
+            base,
+            (s) => tx.select({ id: posts.id }).from(posts).where(eq(posts.slug, s)).limit(1).all().length > 0,
+          )
+        : null;
       const inserted = tx
         .insert(posts)
         .values(this.rowValues(post, meta, slug, status))

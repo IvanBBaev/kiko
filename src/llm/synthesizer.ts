@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import type { DigestSynthesizer } from '../core/ports.js';
 import { CANONICAL_TOPICS, SitePostSchema, type StoryCluster, type SynthesisOutcome } from '../core/types.js';
 import { extractUsage, getAnthropicClient } from './client.js';
+import { streamParseWithRefusalRetry } from './stream-parse.js';
 
 // Token-budget note: this system prompt is well below the minimum cacheable
 // prefix for claude-opus-4-8 (4096 tokens), so cache_control would be a no-op.
@@ -104,7 +105,10 @@ export class ClaudeSynthesizer implements DigestSynthesizer {
   async synthesize(clusters: StoryCluster[]): Promise<SynthesisOutcome> {
     const client = this.clientFactory();
 
-    const response = await client.messages.parse({
+    // Streamed (not `messages.parse`) so a long adaptive-thinking generation is
+    // not killed by the 600s HTTP timeout, and retried once on a refusal.
+    // See streamParseWithRefusalRetry for the full rationale (findings L5, L6).
+    const response = await streamParseWithRefusalRetry(client, {
       model: config.llm.model,
       max_tokens: config.llm.maxOutputTokens,
       thinking: { type: 'adaptive' },

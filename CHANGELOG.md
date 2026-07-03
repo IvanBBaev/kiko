@@ -28,8 +28,8 @@ under Unreleased until 0.1.0 is tagged.
 - Data-driven news-source registry: `sources` table + CLI (seed,
   content-sniffed OPML / line-list import, list, enable `<id|all>`), per-source
   health tracking with auto-disable, URL-normalized feed identity.
-- `SYNTHESIS_MODE` (`none` | `local` | `anthropic`): `none` serves raw
-  ingested items with zero LLM spend; `local` reserved.
+- `SYNTHESIS_MODE` (`none` | `anthropic`): `none` serves raw ingested items with
+  zero LLM spend.
 - Engagement telemetry: public `POST /api/posts/:id/events` +
   `GET /api/analytics` aggregation.
 - OG card rendering: `GET /og/posts/:id.png` (satori + resvg).
@@ -45,6 +45,12 @@ under Unreleased until 0.1.0 is tagged.
   (`cache_read_tokens` / `cache_write_tokens` columns on `runs`).
 - Upper bounds on `int()` env knobs — `FETCH_CONCURRENCY` and
   `LLM_MAX_OUTPUT_TOKENS` reject fat-fingered values at boot.
+- `LLM_EFFORT` accepts the full range `low | medium | high | xhigh | max`
+  (`xhigh` was previously rejected at boot).
+- Deterministic, key-free eval baseline: a mechanical mock synthesizer is scored
+  over the golden set and its report checked in (`src/eval/baseline.json`), so
+  `npm run check` catches scorer/golden-set drift without an API key. `npm run
+eval` stays the manual real-Opus gate.
 
 ### Changed
 
@@ -54,6 +60,16 @@ under Unreleased until 0.1.0 is tagged.
 - Schema-drift guard now compares full per-column attributes (type, nullability,
   default presence) and declared indexes, not just column names.
 - Coverage gate measures honestly (`c8 --all`): never-imported files now count.
+- Synthesis streams the response and reads it via `.finalMessage()`, and retries
+  once when the model returns a `refusal` stop — so a long adaptive-thinking
+  response or a single false-positive refusal no longer discards a billed digest.
+- The pipeline trigger (`POST /api/pipeline/run`) returns the reserved `runId` in
+  its 202 as soon as the run row is created, so the caller can poll
+  `/api/runs/:id` while the minutes-long synthesis runs detached.
+- A LinkedIn post over LinkedIn's 3000-character limit is flagged `needs_review`
+  (body preserved for editing) instead of only logging a warning.
+- `regenerate()` degrades a legacy/malformed JSON column (`sources` / `itemIds` /
+  `topics`) to an empty fallback instead of throwing a `SyntaxError`.
 
 ### Security
 

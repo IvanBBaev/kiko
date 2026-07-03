@@ -481,9 +481,16 @@ ${items}
     if (pipeline.isRunning()) {
       return reply.code(409).send({ error: 'pipeline already running' });
     }
-    // Fire and forget — an Opus synthesis run can take minutes.
-    void pipeline.run().catch((err) => app.log.error({ err }, 'pipeline run failed'));
-    return reply.code(202).send({ status: 'started' });
+    // Fire and forget — an Opus synthesis run can take minutes — but resolve the
+    // reserved runId first so the caller can poll /api/runs/:id for its outcome.
+    try {
+      const runId = await pipeline.trigger((err) => app.log.error({ err }, 'pipeline run failed'));
+      return reply.code(202).send({ status: 'started', runId });
+    } catch {
+      // Lost the race: another trigger grabbed the guard between the check above
+      // and reservation. No run row was created for us.
+      return reply.code(409).send({ error: 'pipeline already running' });
+    }
   });
 
   app.get('/api/runs', { preHandler: requireAuth }, async () => {

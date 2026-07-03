@@ -2,6 +2,54 @@
 
 Completed work, newest first. Active items live in [TODO.md](TODO.md).
 
+## 2026-07-03 — Gap-analysis M4: robust & measured (uncommitted)
+
+The fourth gap-analysis milestone ([docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md),
+[docs/REMEDIATION_PLAN.md](docs/REMEDIATION_PLAN.md)): the seven findings that make
+the synthesis path robust under real failures and the codebase honestly measured —
+the network ingest path and the CLI/eval cores are now unit-tested, and the scorer
+is guarded key-free. All implemented with tests; `npm run check` exit 0, 322/322
+tests, coverage 97.05/90.39/98.95/97.05 (all above the T1 floors). **Not
+committed** — session scoped to M4.
+
+- [x] **L6 — retry a false-positive refusal** — a `refusal` stop no longer fails the
+      whole digest on the first hit. Both the site and LinkedIn generators retry the
+      synthesis once; a single spurious refusal is absorbed (no wasted run), while a
+      genuine second refusal still throws. Covered in `synthesizer.test.ts`.
+- [x] **L5 — stream synthesis via `.finalMessage()`** — the synthesizer streams the
+      response and reads the assembled result through `.finalMessage()` (shared
+      `llm/stream-parse.ts`), so a long adaptive-thinking response can't hit a socket
+      timeout that discards an already-billed digest. The mocked SDK boundary
+      (`messages.stream`) is asserted in `synthesizer.test.ts`.
+- [x] **A5 — guard `JSON.parse` in `regenerate()`** — the three unchecked
+      `JSON.parse` calls over the `sources` / `itemIds` / `topics` columns now route
+      through a shape-checked `parseJsonArray<T>(text, fallback)` helper (`core/json.ts`,
+      tested in `json.test.ts`). A legacy/malformed column degrades to the fallback
+      instead of throwing a `SyntaxError` mid-regenerate.
+- [x] **T2 — test the RSS network ingest path** — `rss-source.test.ts` drives
+      `RssSource.fetch` against a stubbed `fetch`: conditional-GET header emission, a 304
+      returning no items while retaining the ETag/Last-Modified, a 5xx path, and the
+      `MAX_ITEM_AGE_DAYS` date cutoff — the whole previously-0%-covered ingest boundary.
+- [x] **T3 — cover the CLI entrypoints and eval runner** — extracted importable cores
+      (`cli/sources-core.ts`, `cli/format.ts`, `eval/run-eval.ts`) with the entrypoints
+      reduced to thin arg/IO shells, then unit-tested each (`sources-core.test.ts`,
+      `format.test.ts`, `run-eval.test.ts`). The synthesizer↔SDK boundary was already
+      covered by `synthesizer.test.ts` (mocked `messages.stream`/`.finalMessage()`).
+- [x] **L7 — deterministic eval baseline** — the eval harness is no longer orphaned. A
+      mechanical, LLM-free `eval/mock-synthesizer.ts` is scored over the golden set and
+      its report checked in (`eval/baseline.json`); `baseline.test.ts` re-scores it and
+      asserts the report is byte-identical and reproducible, so `npm run check` catches
+      any scorer/golden-set drift without an API key. `npm run eval` stays the manual
+      real-Opus gate (documented in the README).
+- [x] **L8 — clear the long tail** — LinkedIn over 3000 chars flips the post to
+      `needs_review` (body preserved) instead of only warning; the dead
+      `SYNTHESIS_MODE=local` scaffolding is removed (`none` | `anthropic` only); the
+      scorer/schema/prompt word range is unified (gate 500–1100, target 600–900);
+      `LLM_EFFORT` accepts the full `low`…`max` range (`xhigh` was rejected at boot); the
+      duplicated slug logic is a shared `nextFreeSlug` helper (`posts-repository.ts`); and
+      the detached `pipeline.trigger()` hands its reserved `runId` to the 202 caller so it
+      can poll `/api/runs/:id` while synthesis runs detached.
+
 ## 2026-07-02 — Gap-analysis M3: safe to scale (uncommitted)
 
 The third gap-analysis milestone ([docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md),

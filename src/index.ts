@@ -33,7 +33,7 @@ const job = startScheduler(app.log);
 const retentionJob = startEventsRetention(app.log);
 
 // Only the anthropic synthesis mode needs API credentials; `none` (ingest only)
-// and the not-yet-built `local` do not.
+// does not.
 const synthesisNeedsCreds = config.pipeline.synthesisMode === 'anthropic';
 if (config.pipeline.scheduleEnabled && synthesisNeedsCreds && !hasAnthropicCredentials()) {
   app.log.warn(
@@ -56,7 +56,7 @@ if (!config.apiToken) {
 // OR errored — a recent crashed run (just swept above) still owes us a digest.
 // Dedupe + the min-stories guard make a redundant catch-up cost zero tokens.
 // `none` mode catches up without credentials (it only ingests); `anthropic`
-// needs a key; `local` is skipped until implemented.
+// needs a key.
 const canRunCatchUp =
   config.pipeline.synthesisMode === 'none' ||
   (config.pipeline.synthesisMode === 'anthropic' && hasAnthropicCredentials());
@@ -64,7 +64,10 @@ if (config.pipeline.scheduleEnabled && canRunCatchUp) {
   const latest = await runsRepo.latest();
   if (shouldCatchUp(latest, config.pipeline.catchUpHours, Date.now())) {
     app.log.info({ lastRunStatus: latest?.status ?? null }, 'starting catch-up pipeline run');
-    void pipeline.run().catch((err) => app.log.error({ err }, 'catch-up pipeline run failed'));
+    void pipeline
+      .trigger((err) => app.log.error({ err }, 'catch-up pipeline run failed'))
+      .then((runId) => app.log.info({ runId }, 'catch-up pipeline run started'))
+      .catch((err) => app.log.error({ err }, 'catch-up pipeline run could not start'));
   }
 }
 

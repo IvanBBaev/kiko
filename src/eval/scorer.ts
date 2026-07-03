@@ -11,6 +11,13 @@ export interface EvalThresholds {
 // Coverage is intentionally lenient: the synthesizer is told to DROP marketing /
 // non-newsworthy items, so a good digest legitimately cites a majority — not all —
 // of its inputs. The gate catches "dropped half the stories", not editorial trims.
+//
+// Word bounds are deliberately WIDER than the synthesis target (600-900 words, set
+// in SitePostSchema.body's description). The prompt steers length; this gate only
+// catches gross failures — a stub of a few hundred words or a runaway wall of text.
+// A digest that lands at 550 or 1000 words is on-topic and fine, so failing the eval
+// there would be noise. Keep the two tiers distinct: tighten the schema to move the
+// target, tighten these bounds only to reject genuinely broken lengths.
 export const DEFAULT_THRESHOLDS: EvalThresholds = { minSourceCoverage: 0.5, minWords: 500, maxWords: 1100 };
 
 export interface EvalScore {

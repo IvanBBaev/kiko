@@ -1,0 +1,48 @@
+{
+  "results": [
+    {
+      "name": "typical-day",
+      "status": "pass",
+      "score": {
+        "citationCount": 18,
+        "invalidCitations": [],
+        "citationsValid": true,
+        "totalSources": 6,
+        "coveredSources": 6,
+        "sourceCoverage": 1,
+        "wordCount": 870,
+        "lengthInRange": true,
+        "citationDensityPer100Words": 2.0689655172413794,
+        "hasTldr": true,
+        "topicCount": 3,
+        "topicsCanonical": true,
+        "pass": true,
+        "failures": []
+      },
+      "topics": ["models", "funding", "policy"]
+    },
+    {
+      "name": "conflicting-sources",
+      "status": "pass",
+      "score": {
+        "citationCount": 12,
+        "invalidCitations": [],
+        "citationsValid": true,
+        "totalSources": 4,
+        "coveredSources": 4,
+        "sourceCoverage": 1,
+        "wordCount": 562,
+        "lengthInRange": true,
+        "citationDensityPer100Words": 2.135231316725979,
+        "hasTldr": true,
+        "topicCount": 3,
+        "topicsCanonical": true,
+        "pass": true,
+        "failures": []
+      },
+      "topics": ["models", "funding", "policy"]
+    }
+  ],
+  "passed": 2,
+  "total": 2
+}

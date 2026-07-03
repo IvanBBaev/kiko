@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { bool, int, oneOf } from './config.js';
+import { bool, EFFORTS, int, oneOf } from './config.js';
 
 describe('int', () => {
   it('returns the fallback for unset/empty', () => {
@@ -70,5 +70,29 @@ describe('oneOf', () => {
 
   it('throws on a value outside the set', () => {
     assert.throws(() => oneOf('LOG_LEVEL', 'verbose', levels, 'info'), /expected one of/);
+  });
+
+  it('rejects the retired SYNTHESIS_MODE=local at parse time', () => {
+    // 'local' (Ollama) was a reserved-but-unimplemented mode; it is gone, so the
+    // boot-time enum parse — not a mid-run throw — is what now refuses it.
+    const modes = ['none', 'anthropic'] as const;
+    assert.throws(() => oneOf('SYNTHESIS_MODE', 'local', modes, 'anthropic'), /expected one of: none, anthropic/);
+  });
+});
+
+describe('LLM_EFFORT allow-list', () => {
+  it('spans the full effort range including xhigh', () => {
+    assert.deepEqual([...EFFORTS], ['low', 'medium', 'high', 'xhigh', 'max']);
+  });
+
+  it('accepts xhigh (the value L8 added) against the real allow-list', () => {
+    assert.equal(oneOf('LLM_EFFORT', 'xhigh', EFFORTS, 'high'), 'xhigh');
+  });
+
+  it('still rejects an unknown effort', () => {
+    assert.throws(
+      () => oneOf('LLM_EFFORT', 'turbo', EFFORTS, 'high'),
+      /expected one of: low, medium, high, xhigh, max/,
+    );
   });
 });

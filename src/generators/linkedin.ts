@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import type { PostGenerator } from '../core/ports.js';
 import type { GeneratedPost, StoryCluster, SynthesisOutcome } from '../core/types.js';
 import { extractUsage, getAnthropicClient } from '../llm/client.js';
+import { streamParseWithRefusalRetry } from '../llm/stream-parse.js';
 import { log } from '../log.js';
 
 const LinkedInPostSchema = z.object({
@@ -58,7 +59,10 @@ export class LinkedInPostGenerator implements PostGenerator {
       `<source_links>\n${sourceLinks}\n</source_links>\n\n` +
       `Write the LinkedIn post based on this digest.`;
 
-    const response = await client.messages.parse({
+    // Streamed (not `messages.parse`) so a long adaptive-thinking generation is
+    // not killed by the 600s HTTP timeout, and retried once on a refusal.
+    // See streamParseWithRefusalRetry for the full rationale (findings L5, L6).
+    const response = await streamParseWithRefusalRetry(client, {
       model: config.llm.model,
       max_tokens: config.llm.maxOutputTokens,
       thinking: { type: 'adaptive' },
@@ -83,10 +87,15 @@ export class LinkedInPostGenerator implements PostGenerator {
     }
 
     const parsed = response.parsed_output;
-    if (parsed.text.length > 3000) {
+    // LinkedIn hard-caps a post body at 3000 characters — anything longer is
+    // rejected by the platform, not just suboptimal. We don't truncate (that
+    // would sever hashtags or a sentence mid-thought); instead flag the post
+    // needs_review so it stays out of public reads until an operator trims it.
+    const overLimit = parsed.text.length > 3000;
+    if (overLimit) {
       log.warn(
-        { chars: parsed.text.length },
-        "generated LinkedIn post is over LinkedIn's 3000 char limit — trim before publishing",
+        { chars: parsed.text.length, limit: 3000 },
+        "generated LinkedIn post exceeds LinkedIn's 3000-char limit — flagged needs_review for manual trim",
       );
     }
 
@@ -103,6 +112,7 @@ export class LinkedInPostGenerator implements PostGenerator {
       topics: digest.topics,
       usage: extractUsage(response.usage),
       promptVersion: LINKEDIN_PROMPT_VERSION,
+      needsReview: overLimit,
     };
   }
 }

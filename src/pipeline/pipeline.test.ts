@@ -4,6 +4,7 @@ process.env.DB_PATH = ':memory:';
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { eq } from 'drizzle-orm';
 import type { NewsSource, PostGenerator } from '../core/ports.js';
 import type { FetchedItem, SynthesisOutcome, UsageTotals } from '../core/types.js';
 
@@ -90,7 +91,7 @@ function makePipeline(
   sources: NewsSource[],
   generators: PostGenerator[],
   minItems = 2,
-  synthesisMode: 'none' | 'local' | 'anthropic' = 'anthropic',
+  synthesisMode: 'none' | 'anthropic' = 'anthropic',
   overrides: PipelineOverrides = {},
 ) {
   return new Pipeline({
@@ -241,6 +242,35 @@ describe('Pipeline', () => {
     assert.equal(await pipeline.regenerate(9999, 'linkedin'), null);
   });
 
+  it('regenerate degrades a legacy/malformed JSON column to the fallback instead of throwing', async () => {
+    await resetDb();
+    const pipeline = makePipeline(
+      [fakeSource([fetchedItem(1), fetchedItem(2), fetchedItem(3)])],
+      [okGenerator('site'), okGenerator('linkedin')],
+    );
+    await pipeline.run();
+
+    const sitePost = (await db.select().from(posts)).find((p) => p.kind === 'site');
+    assert.ok(sitePost);
+
+    // Simulate a corrupted / legacy row: JSON text columns that no longer parse.
+    await db
+      .update(posts)
+      .set({ sources: '[not json', itemIds: '{bad', topics: '"oops"' })
+      .where(eq(posts.id, sitePost.id));
+
+    let newId: number | null = null;
+    await assert.doesNotReject(async () => {
+      newId = await pipeline.regenerate(sitePost.id, 'linkedin');
+    });
+    assert.ok(newId !== null && newId > 0);
+
+    // The malformed columns degrade to empty fallbacks, not a thrown SyntaxError.
+    const regenerated = (await db.select().from(posts)).find((p) => p.id === newId);
+    assert.ok(regenerated);
+    assert.equal(regenerated.itemIds, '[]');
+  });
+
   it('site (primary) generator failure errors the run, keeps items new, records synthesis tokens', async () => {
     await resetDb();
     const failingSite: PostGenerator = {
@@ -295,12 +325,6 @@ describe('Pipeline', () => {
     assert.equal((await db.select().from(posts)).length, 0, 'no digest produced');
     const pending = await new NewsRepository().selectPending(100);
     assert.ok(pending.length >= 3, 'items stay new — served raw via /api/news');
-  });
-
-  it('SYNTHESIS_MODE=local is rejected as not implemented', async () => {
-    await resetDb();
-    const pipeline = makePipeline([fakeSource([fetchedItem(1)])], [okGenerator('site')], 2, 'local');
-    await assert.rejects(() => pipeline.run(), /not implemented/);
   });
 
   it('digest with out-of-range citations is committed as needs_review (not published, distinct from draft)', async () => {
@@ -374,5 +398,63 @@ describe('Pipeline', () => {
     const newRun = runRows.find((r) => r.id !== seededId);
     assert.equal(newRun!.status, 'skipped');
     assert.equal(newRun!.inputTokens, 0);
+  });
+});
+
+describe('Pipeline.trigger (detached background run)', () => {
+  // Drain a detached run so its background writes don't leak into the next test.
+  async function settle(pipeline: InstanceType<typeof Pipeline>) {
+    while (pipeline.isRunning()) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  it('resolves with the reserved runId before the heavy work finishes', async () => {
+    await resetDb();
+    const pipeline = makePipeline(
+      [fakeSource([fetchedItem(1), fetchedItem(2), fetchedItem(3)])],
+      [okGenerator('site')],
+    );
+    const runId = await pipeline.trigger(() => {});
+    assert.ok(runId > 0, 'the caller gets the reserved id to poll before synthesis completes');
+    await settle(pipeline);
+  });
+
+  it('rejects a concurrent trigger while a run holds the in-process lock', async () => {
+    await resetDb();
+    const pipeline = makePipeline(
+      [fakeSource([fetchedItem(1), fetchedItem(2), fetchedItem(3)])],
+      [okGenerator('site')],
+    );
+    // The first trigger sets the running guard synchronously; a second must not
+    // start a second run (SQLite is single-writer, the lock is in-process).
+    const first = pipeline.trigger(() => {});
+    await assert.rejects(() => pipeline.trigger(() => {}), /already running/);
+    assert.ok((await first) > 0);
+    await settle(pipeline);
+  });
+
+  it('routes a post-reservation failure to onError, not the returned promise', async () => {
+    await resetDb();
+    const failingSite: PostGenerator = {
+      kind: 'site',
+      generate: async () => {
+        throw new Error('boom');
+      },
+    };
+    const pipeline = makePipeline([fakeSource([fetchedItem(1), fetchedItem(2), fetchedItem(3)])], [failingSite]);
+    const errors: unknown[] = [];
+    // The returned promise still resolves (the run row was reserved), while the
+    // later synthesis/generator failure is delivered out-of-band to onError.
+    const done = new Promise<void>((resolve) => {
+      void pipeline
+        .trigger((err) => {
+          errors.push(err);
+          resolve();
+        })
+        .then((runId) => assert.ok(runId > 0, 'reservation still resolved the caller'));
+    });
+    await done;
+    assert.equal(errors.length, 1);
+    assert.match(String(errors[0]), /site: boom/);
+    await settle(pipeline);
   });
 });

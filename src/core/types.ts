@@ -106,4 +106,11 @@ export interface GeneratedPost {
   usage: UsageTotals;
   /** Hash of the prompt that produced it — correlate quality with prompt edits. */
   promptVersion: string | null;
+  /**
+   * Channel-set flag: the post is structurally publishable but failed a
+   * channel-specific quality guard (e.g. a LinkedIn post over the platform's
+   * hard character limit) and should be committed as `needs_review` so it stays
+   * out of public reads until an operator fixes it. Absent/false = normal draft.
+   */
+  needsReview?: boolean;
 }

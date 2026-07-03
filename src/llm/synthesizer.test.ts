@@ -27,8 +27,24 @@ function cluster(title: string, source: string, dups: string[] = []): StoryClust
   return { primary: item(title, source), duplicates: dups.map((s) => item(title, s)) };
 }
 
-function fakeClient(response: Record<string, unknown>): () => Anthropic {
-  const client = { messages: { parse: async () => response } } as unknown as Anthropic;
+/**
+ * Fake client for the streaming path: `messages.stream(params)` returns an
+ * object whose `.finalMessage()` resolves to the next canned response, so a call
+ * sequence models the refusal-retry (first call refuses, second succeeds). A
+ * single argument is treated as a one-element sequence; extra calls beyond the
+ * sequence reuse the last response.
+ */
+function fakeClient(...responses: Record<string, unknown>[]): () => Anthropic {
+  let call = 0;
+  const client = {
+    messages: {
+      stream: () => {
+        const response = responses[Math.min(call, responses.length - 1)];
+        call += 1;
+        return { finalMessage: async () => response };
+      },
+    },
+  } as unknown as Anthropic;
   return () => client;
 }
 
@@ -106,8 +122,24 @@ describe('ClaudeSynthesizer', () => {
     assert.equal(result.promptVersion, SYNTHESIS_PROMPT_VERSION);
   });
 
-  it('throws on refusal', async () => {
-    const synth = new ClaudeSynthesizer(fakeClient({ stop_reason: 'refusal', parsed_output: null, usage: okUsage }));
+  it('retries once on refusal, then succeeds', async () => {
+    const synth = new ClaudeSynthesizer(
+      fakeClient(
+        { stop_reason: 'refusal', parsed_output: null, usage: okUsage },
+        { stop_reason: 'end_turn', parsed_output: parsedPost, usage: okUsage },
+      ),
+    );
+    const result = await synth.synthesize([cluster('A story', 'OpenAI')]);
+    assert.equal(result.post.title, 'T');
+  });
+
+  it('throws when both attempts refuse (retry exhausted)', async () => {
+    const synth = new ClaudeSynthesizer(
+      fakeClient(
+        { stop_reason: 'refusal', parsed_output: null, usage: okUsage },
+        { stop_reason: 'refusal', parsed_output: null, usage: okUsage },
+      ),
+    );
     await assert.rejects(() => synth.synthesize([cluster('A', 'B')]), /refused/);
   });
 

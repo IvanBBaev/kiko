@@ -151,8 +151,7 @@ arXiv/aggregator firehoses are left out until relevance ranking lands.
 **Synthesis mode** (`SYNTHESIS_MODE`, default `anthropic`). `none` runs ingest
 only — the site gets raw merged items via `/api/news`, zero LLM, zero cost (the
 run records as `skipped`, items stay `new`). `anthropic` synthesizes the digest
-via the API (needs `ANTHROPIC_API_KEY`). `local` (Ollama) is reserved but not yet
-implemented — selecting it fails fast.
+via the API (needs `ANTHROPIC_API_KEY`). Any other value is refused at boot.
 
 **Topics.** The synthesizer tags each digest with 2–5 `topics` (steered toward a
 canonical set: models, research, funding, policy, safety, tooling, open-source,
@@ -168,7 +167,18 @@ it sees fit. It is metadata for the frontend, not stamped onto the OG image.
 ([src/eval/golden-set.ts](src/eval/golden-set.ts)) and scores citation validity,
 source coverage, length and topics so prompt changes are falsifiable. It checks
 that citations are well-formed and that stories aren't dropped — not that each
-claim is semantically supported by its source (that needs an LLM judge).
+claim is semantically supported by its source (that needs an LLM judge). This is
+the **manual real-Opus gate**: it makes live API calls, needs `ANTHROPIC_API_KEY`,
+and is excluded from `npm run check`.
+
+The scorer itself is guarded without a key by a **deterministic baseline**: a
+mechanical, LLM-free synthesizer ([src/eval/mock-synthesizer.ts](src/eval/mock-synthesizer.ts))
+is scored over the same golden set and its report checked into
+[src/eval/baseline.json](src/eval/baseline.json).
+[src/eval/baseline.test.ts](src/eval/baseline.test.ts) re-scores it and asserts
+the report is byte-identical and reproducible, so `npm run check` catches any
+drift in the scorer or golden set. A real-run quality baseline is captured
+separately once the API has been exercised (M1 exit).
 
 ## Running
 

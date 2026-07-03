@@ -110,6 +110,19 @@ documented as an unsupported hard constraint (A4 — boot log + README +
 DEPLOY_RAILWAY). The in-DB run lock is deferred (single-instance is enforced by
 docs + `numReplicas: 1`, not code).
 
+**M4 — robust & measured — DONE (2026-07-03, uncommitted working tree)**
+
+All seven "robust & measured" findings (L6, L5, A5, T2, T3, L7, L8) are
+implemented and gate-green (322 tests, coverage 97.05/90.39/98.95/97.05); see
+[DONE.md](DONE.md). Not yet committed. The synthesis path now streams and retries
+a false-positive refusal (no discarded billed response), `regenerate()` no longer
+throws on a malformed JSON column, the network ingest path and the CLI/eval cores
+are unit-tested (extracted into importable modules so coverage is honest), the
+scorer/golden-set are guarded key-free by a checked-in deterministic baseline, and
+the L8 long tail is cleared (unified word range, LinkedIn overflow → needs_review,
+dead `local` mode removed, `xhigh` effort, shared slug helper, detached trigger
+returns its `runId`).
+
 **P1 — scaling walls & cost/security exposure**
 
 - [x] **A1** _(DONE 2026-07-02, M3)_ SQLite variable-limit bomb — `news-repository.ts`
@@ -141,29 +154,46 @@ docs + `numReplicas: 1`, not code).
 
 **P2 — robustness & honest quality**
 
-- [ ] **T2** `RssSource.fetch` (the whole network ingest path) is untested — add
-      stubbed-`fetch` unit tests for conditional-GET/304/500/date-cutoff.
-- [ ] **T3** CLI entrypoints and the synthesizer↔SDK boundary are 0% covered — extract
-      testable cores; mock `messages.create` and assert prompt shape + response parsing.
-- [ ] **L5** Stream synthesis (`max_tokens=16000` + adaptive thinking risks a timeout
-      that discards a billed response) via `.finalMessage()`.
-- [ ] **L6** `refusal` has no fallback — one false positive fails the whole digest;
-      opt into server-side fallbacks or retry once.
-- [ ] **L7** Eval harness is orphaned — capture a baseline, then wire a mocked-LLM
-      smoke run into CI or document it as a manual pre-merge gate.
+- [x] **T2** _(DONE 2026-07-03, M4)_ `RssSource.fetch` (the whole network ingest path)
+      was untested — added stubbed-`fetch` unit tests (`rss-source.test.ts`) covering
+      conditional-GET header emission, 304 (no items, ETag/Last-Modified retained), 5xx,
+      and the `MAX_ITEM_AGE_DAYS` date-cutoff.
+- [x] **T3** _(DONE 2026-07-03, M4)_ CLI entrypoints and the eval runner were 0% covered.
+      Extracted importable cores — `cli/sources-core.ts`, `cli/format.ts`,
+      `eval/run-eval.ts` — with the entrypoints reduced to thin arg/IO shells, and unit
+      tested each (`sources-core.test.ts`, `format.test.ts`, `run-eval.test.ts`). The
+      synthesizer↔SDK boundary was already covered by `synthesizer.test.ts` (mocked
+      `messages.stream`/`.finalMessage()`, refusal-retry, max_tokens, unparseable).
+- [x] **L5** _(DONE 2026-07-03, M4)_ Synthesis now streams and reads the result via
+      `.finalMessage()` (shared `llm/stream-parse.ts`), so a long adaptive-thinking
+      response can't hit a socket timeout that discards an already-billed digest.
+- [x] **L6** _(DONE 2026-07-03, M4)_ A `refusal` stop is retried once (site + LinkedIn
+      generators) before failing the digest, so a single false-positive refusal no longer
+      wastes the run; a genuine second refusal still throws.
+- [x] **L7** _(DONE 2026-07-03, M4)_ The eval harness is no longer orphaned: a
+      deterministic LLM-free `mock-synthesizer.ts` is scored over the golden set and its
+      report checked in (`eval/baseline.json`); `baseline.test.ts` re-scores it and asserts
+      byte-identical + reproducible, so `npm run check` guards the scorer key-free.
+      `npm run eval` is documented (README) as the manual real-Opus gate.
 - [x] **S4** _(DONE 2026-07-02, M2)_ SSRF on imported feed URLs — reject loopback/link-local/private/metadata
       hosts before fetch; re-validate redirect hops.
 - [x] **S5** _(DONE 2026-07-02, M2)_ Read endpoints leak internals — gate `/api/runs`, `/api/usage`,
       `/api/analytics` behind auth; redact `runs.error`; trim `/health` for anon callers.
-- [ ] **A5** Unchecked `JSON.parse` in `regenerate()` (`pipeline.ts:276/300/308`) —
-      wrap in a `parseJsonArray<T>(text, fallback)` helper with a shape check.
+- [x] **A5** _(DONE 2026-07-03, M4)_ Unchecked `JSON.parse` in `regenerate()` is now routed
+      through a `parseJsonArray<T>(text, fallback)` helper (`core/json.ts`, shape-checked to an
+      array), so a legacy/malformed `sources` / `itemIds` / `topics` column degrades to the
+      fallback instead of throwing a `SyntaxError` mid-regenerate.
 - [x] **A6** _(DONE 2026-07-02, M3)_ `int()` had no upper bound — added an optional `max`
       arg (fails fast above the ceiling; unset values still return the trusted fallback
       un-range-checked). Applied to `FETCH_CONCURRENCY` (≤ 64) and `LLM_MAX_OUTPUT_TOKENS`
       (≤ 64000) — both fat-finger guards, not exact API limits.
-- [ ] **L8** Smaller: LinkedIn >3000-char warn-only; dead `SYNTHESIS_MODE=local`
-      scaffolding; scorer/schema/prompt word-range mismatch; `effort` missing `xhigh`;
-      duplicated slug logic; `pipeline.run()` returns no `runId` to the 202 caller.
+- [x] **L8** _(DONE 2026-07-03, M4)_ Long tail cleared: LinkedIn >3000 chars now flips the
+      post to `needs_review` (body preserved) instead of only warning; the dead
+      `SYNTHESIS_MODE=local` scaffolding is removed (`none` | `anthropic` only); the
+      scorer/schema/prompt word range is unified (gate 500–1100, target 600–900); `LLM_EFFORT`
+      accepts `xhigh` (full `low`…`max` range); the duplicated slug logic is a shared
+      `nextFreeSlug` helper; and the detached `pipeline.trigger()` hands its reserved `runId`
+      to the 202 caller for polling.
 
 ## Next
 

@@ -60,19 +60,18 @@ export function oneOf<T extends string>(
   throw new Error(`Invalid ${name}: "${value}" — expected one of: ${allowed.join(', ')}`);
 }
 
-export type Effort = 'low' | 'medium' | 'high' | 'max';
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-const EFFORTS = ['low', 'medium', 'high', 'max'] as const;
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 const effort = oneOf('LLM_EFFORT', process.env.LLM_EFFORT, EFFORTS, 'high');
 
 /**
  * How the pipeline turns clustered stories into a digest:
  * - `none`      — ingest only; serve raw items via /api/news. Zero LLM, zero cost.
- * - `local`     — synthesize via a local model (Ollama). NOT IMPLEMENTED YET.
  * - `anthropic` — synthesize via the Anthropic API (the current llm/ layer).
  */
-export type SynthesisMode = 'none' | 'local' | 'anthropic';
-const SYNTHESIS_MODES = ['none', 'local', 'anthropic'] as const;
+export type SynthesisMode = 'none' | 'anthropic';
+const SYNTHESIS_MODES = ['none', 'anthropic'] as const;
 
 const LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
 
@@ -116,7 +115,7 @@ export const config = {
   aiDisclosure: process.env.AI_DISCLOSURE || 'AI-generated from cited sources and reviewed before publishing.',
 
   pipeline: {
-    /** none = ingest only (no LLM) | local = Ollama (not yet) | anthropic = API. */
+    /** none = ingest only (no LLM) | anthropic = synthesize via the Anthropic API. */
     synthesisMode: oneOf('SYNTHESIS_MODE', process.env.SYNTHESIS_MODE, SYNTHESIS_MODES, 'anthropic'),
     cron: process.env.PIPELINE_CRON ?? '0 7 * * *',
     /** IANA timezone for the cron schedule; defaults to server-local time. */

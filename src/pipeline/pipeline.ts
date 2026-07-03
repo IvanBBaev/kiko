@@ -1,6 +1,7 @@
 import { chunk } from '../core/chunk.js';
 import { findInvalidCitations } from '../core/citations.js';
 import { clusterItemIds, clusterItems } from '../core/cluster.js';
+import { parseJsonArray } from '../core/json.js';
 import { pool } from '../core/pool.js';
 import type { DigestSynthesizer, NewsSource, PostGenerator } from '../core/ports.js';
 import type { FetchedItem, PostSourceRef, StoryCluster, SynthesisOutcome, UsageTotals } from '../core/types.js';
@@ -42,8 +43,8 @@ export interface PipelineOptions {
   /** Candidate pool = maxItemsPerDigest × this; a wider recency window so the
    *  cluster/LLM editorial pick sees more of the day across many sources. */
   candidatePoolMultiplier: number;
-  /** none = ingest only (no LLM) | local = Ollama (not yet) | anthropic = API. */
-  synthesisMode: 'none' | 'local' | 'anthropic';
+  /** none = ingest only (no LLM) | anthropic = synthesize via the Anthropic API. */
+  synthesisMode: 'none' | 'anthropic';
   model: string;
   /** Skip the run if the estimated synthesis input tokens exceed this. 0 disables. */
   maxInputTokens: number;
@@ -77,6 +78,15 @@ export interface PipelineResult {
   itemsFetched: number;
   itemsNew: number;
   postsCreated: number;
+}
+
+export interface RunHooks {
+  /**
+   * Called once the run row is reserved (after the concurrency guard passes),
+   * before ingest/synthesis. Lets a fire-and-forget trigger hand the runId back
+   * to its caller — see `Pipeline.trigger`.
+   */
+  onRunId?: (runId: number) => void;
 }
 
 /**
@@ -150,20 +160,18 @@ export class Pipeline {
    * failure yields a 'partial' run instead of re-running synthesis (and paying
    * for it twice) on the next cycle.
    */
-  async run(): Promise<PipelineResult> {
+  async run(hooks: RunHooks = {}): Promise<PipelineResult> {
     if (this.running) {
       throw new Error('Pipeline is already running');
     }
 
     const { synthesizer, generators, newsRepo, postsRepo, runsRepo, options } = this.deps;
-    // Local synthesis isn't built yet — fail clearly rather than silently doing
-    // nothing or falling through to the Anthropic path.
-    if (options.synthesisMode === 'local') {
-      throw new Error('SYNTHESIS_MODE=local is not implemented yet — use "none" or "anthropic"');
-    }
     this.running = true;
 
     const runId = await runsRepo.start();
+    // Surface the reserved id before the (minutes-long) synthesis work, so a
+    // detached trigger can return it to its caller for polling.
+    hooks.onRunId?.(runId);
     log.info({ runId, mode: options.synthesisMode }, 'pipeline run started');
 
     // Hoisted so the error path can record what the run already did/paid.
@@ -265,7 +273,8 @@ export class Pipeline {
         // Invalid citations shouldn't reach readers: commit as 'needs_review' so
         // the digest is machine-flagged and stays out of public (published-only)
         // reads until an operator checks it — rather than silently going live.
-        const commitStatus = invalidRefs.length > 0 ? 'needs_review' : undefined;
+        // A generator may also self-flag needsReview for a channel-specific guard.
+        const commitStatus = invalidRefs.length > 0 || sitePost.needsReview ? 'needs_review' : undefined;
         await postsRepo.commitDigest(sitePost, { itemIds, sources: sourceRefs, model: options.model }, commitStatus);
       } catch (err) {
         throw new Error(`${primary.kind}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
@@ -279,7 +288,8 @@ export class Pipeline {
         if (generator === primary) continue;
         try {
           const post = await generator.generate(synthesis, clusters);
-          await postsRepo.insert(post, { itemIds, sources: sourceRefs, model: options.model });
+          const insertStatus = post.needsReview ? 'needs_review' : undefined;
+          await postsRepo.insert(post, { itemIds, sources: sourceRefs, model: options.model }, insertStatus);
           postsCreated++;
           inputTokens += post.usage.inputTokens;
           outputTokens += post.usage.outputTokens;
@@ -338,6 +348,31 @@ export class Pipeline {
   }
 
   /**
+   * Start a run in the background and resolve with its runId as soon as the run
+   * row is reserved — before the minutes-long synthesis completes. An HTTP
+   * trigger can therefore return the id in its 202 for the caller to poll via
+   * `/api/runs/:id`. The heavy work keeps running detached; a failure after the
+   * run starts goes to `onError`, while a failure to start at all (e.g. a
+   * concurrent run already holds the guard) rejects this promise.
+   */
+  async trigger(onError: (err: unknown) => void): Promise<number> {
+    return new Promise<number>((resolve, reject) => {
+      let reserved = false;
+      this.run({
+        onRunId: (runId) => {
+          reserved = true;
+          resolve(runId);
+        },
+      }).catch((err: unknown) => {
+        if (reserved) onError(err);
+        // Reject only ever fires before reservation (the run lock threw). Normalize
+        // to an Error so the promise's rejection reason is always well-typed.
+        else reject(err instanceof Error ? err : new Error(String(err)));
+      });
+    });
+  }
+
+  /**
    * Re-run a single output channel from an already-synthesized site post —
    * cheap call, no new synthesis. Returns the new post id, or null when the
    * source post doesn't exist or isn't a site digest.
@@ -359,7 +394,7 @@ export class Pipeline {
       throw new Error(`No generator registered for kind "${kind}"`);
     }
 
-    const sourceRefs: PostSourceRef[] = source.sources ? JSON.parse(source.sources) : [];
+    const sourceRefs: PostSourceRef[] = parseJsonArray<PostSourceRef>(source.sources, []);
     // Reconstruct minimal clusters from the stored citation refs — generators
     // only need title/url/source of each story's primary item.
     const clusters: StoryCluster[] = sourceRefs.map((ref) => ({
@@ -383,7 +418,7 @@ export class Pipeline {
         slug: source.slug ?? '',
         summary: source.summary ?? '',
         body: source.body,
-        topics: source.topics ? (JSON.parse(source.topics) as string[]) : [],
+        topics: parseJsonArray<string>(source.topics, []),
       },
       usage: ZERO_USAGE,
       promptVersion: source.promptVersion,
@@ -391,7 +426,7 @@ export class Pipeline {
 
     const post = await generator.generate(synthesis, clusters);
     const newId = await postsRepo.insert(post, {
-      itemIds: JSON.parse(source.itemIds) as number[],
+      itemIds: parseJsonArray<number>(source.itemIds, []),
       sources: sourceRefs,
       model: options.model,
     });
