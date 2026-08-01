@@ -1,7 +1,7 @@
 # better-sqlite3 ships prebuilt binaries for linux x64/arm64 — no build tools needed.
 # Base image pinned by digest (multi-arch manifest list) for reproducible builds;
 # bump via Dependabot's docker ecosystem when node:22-slim is rebuilt.
-FROM node:22-slim@sha256:e21fc383b50d5347dc7a9f1cae45b8f4e2f0d39f7ade28e4eef7d2934522b752 AS build
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -9,7 +9,7 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-slim@sha256:e21fc383b50d5347dc7a9f1cae45b8f4e2f0d39f7ade28e4eef7d2934522b752
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370
 ENV NODE_ENV=production
 WORKDIR /app
 # gosu drops privileges cleanly (no TTY/signal quirks of su/sudo); the entrypoint
