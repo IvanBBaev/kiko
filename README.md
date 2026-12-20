@@ -257,10 +257,20 @@ absolute URL from its own origin and emits the meta tags:
 
 ### Docker
 
+For a local deployment, set `API_TOKEN` in `.env` before starting the
+container. The default container bind requires authentication. Set
+`ANTHROPIC_API_KEY` for synthesis or use `SYNTHESIS_MODE=none` for ingestion only.
+
 ```bash
 docker build -t kiko .
-docker run -d -p 3000:3000 -v kiko-data:/app/data -e ANTHROPIC_API_KEY=sk-ant-... kiko
+docker run -d -p 127.0.0.1:3000:3000 -v kiko-data:/app/data --env-file .env kiko
 ```
+
+Run `npm run test:docker` with Docker Compose supporting `!reset` to test the
+image without credentials. The test disables the pipeline scheduler, isolates the
+container from the network and checks health, process privileges, migrations
+and full-text search across container replacement. It removes its temporary
+volume on exit and keeps the local `kiko-smoke:local` image for reuse.
 
 The base image is pinned by its multi-arch manifest-list digest (reproducible
 builds, bumped by Dependabot); CI builds the image on every push and Trivy-scans

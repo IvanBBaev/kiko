@@ -1,0 +1,17 @@
+# Used with docker-compose.yml by the isolated runtime check.
+services:
+  kiko:
+    image: kiko-smoke:local
+    pull_policy: never
+    env_file: !reset []
+    ports: !reset []
+    restart: 'no'
+    network_mode: none
+    environment:
+      HOST: 127.0.0.1
+      SYNTHESIS_MODE: none
+      PIPELINE_SCHEDULE_ENABLED: 'false'
+    healthcheck:
+      interval: 3s
+      timeout: 3s
+      retries: 5

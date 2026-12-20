@@ -10,3 +10,5 @@ docs
 !docs/licenses
 README.md
 .claude
+.git
+CLAUDE*.md

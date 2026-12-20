@@ -35,7 +35,8 @@
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
-    "db:generate": "drizzle-kit generate --dialect=sqlite --schema=./src/db/schema.ts --out=./drizzle"
+    "db:generate": "drizzle-kit generate --dialect=sqlite --schema=./src/db/schema.ts --out=./drizzle",
+    "test:docker": "sh scripts/smoke-compose.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.104.1",
