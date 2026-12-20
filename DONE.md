@@ -2,6 +2,17 @@
 
 Completed work, newest first. Active items live in [TODO.md](TODO.md).
 
+## 2026-12-20 — SQLite upgrades and container checks
+
+- [x] **Docker Compose smoke** (`7dc9428`) — `npm run test:docker` passed on
+      Linux arm64. Verified HTTP health, a non-root server process, migrations
+      and a searchable post after container replacement on a temporary volume.
+- [x] **ARCH-2** (`7236b49`) — `npm run sources:normalize` previews legacy
+      registry changes. Explicit application merges duplicate URLs in a single
+      transaction and retains the oldest source and its health history.
+- [x] **R3b** (`fa2b288`) — Drizzle Kit generates versioned SQLite migrations.
+      The baseline adopts existing tables and rebuilds full-text search once.
+
 ## 2026-07-03 — Gap-analysis M4: robust & measured (uncommitted)
 
 The fourth gap-analysis milestone ([docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md),

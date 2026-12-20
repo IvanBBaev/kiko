@@ -12,19 +12,11 @@
       is verified against live feeds; the synthesis path is unit-tested with a
       mocked client only. Run `npm run eval` alongside it: the golden-set harness
       and scorer are shipped (DONE), only the live LLM call needs the key.
-- [ ] `docker compose up --build` runtime smoke — CI now builds the image on
-      every push (the `docker` job), so the build itself is covered; this item
-      is only the local end-to-end run, which needs a running Docker daemon.
 - [ ] External uptime monitoring on `/health` (UptimeRobot / healthchecks.io) —
       needs an account.
 
 ## Code review residuals (2026-06-13)
 
-28 of 30 review findings fixed across five batches (see DONE.md). Two residuals
-need a deeper change or external infra:
-
-- [x] R3b Drizzle Kit generates the SQLite schema migrations. Existing tables
-      are adopted on first startup and the search index is rebuilt once.
 - [ ] A7 the public cache window after unpublish is mitigated (cut 300s → 60s),
       but true invalidation needs a CDN purge hook on publish/unpublish — only
       relevant once a CDN is in front of the API.
@@ -45,14 +37,6 @@ this pass (see DONE.md); QA-3 deferred.
 
 ## ARCHITECT REVIEW (2026-07-01)
 
-Scope: the uncommitted working-tree changes (URL normalization, source
-re-enable CLI, OPML hardening, scheduler tests, Railway deploy) plus their
-seams. ARCH-1/3/4 fixed in this pass (see DONE.md); ARCH-2/5 deferred.
-
-- [x] **ARCH-2** `npm run sources:normalize` previews legacy feed normalization.
-      The optional `--apply` transaction keeps the oldest row, preserves its
-      health state and leaves stale validator keys alone. Run before re-seeding
-      an older database.
 - [x] **ARCH-5** _(DONE 2026-07-02, M3 as A2)_ `src/pipeline/pipeline.ts` accumulated
       every fetched item in memory with no per-feed bound; one broken/hostile feed
       could inflate `fetched` and the `insertNew` transaction unboundedly. Fixed:
@@ -213,7 +197,6 @@ returns its `runId`).
 - [ ] Verification pass against hallucinations (cheap second call: "does every
       claim have a covering source?").
 - [ ] Semantic clustering with embeddings — if sources grow past ~30 feeds.
-- [x] Drizzle Kit migrations instead of bootstrap DDL (R3b).
 - [ ] Retention cron for old `news_items` and `post_events` (+ periodic VACUUM).
       `news_items` grows slowly, but `post_events` is fed by a public unauthenticated
       write (`POST /api/posts/:id/events`), bounded today only by the global rate
