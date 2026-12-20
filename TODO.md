@@ -23,11 +23,8 @@
 28 of 30 review findings fixed across five batches (see DONE.md). Two residuals
 need a deeper change or external infra:
 
-- [ ] R3b schema is defined twice (drizzle `schema.ts` + raw DDL in `client.ts`)
-      — drift risk. The real fix is drizzle-kit migrations (see backlog); the
-      FTS dead-code half (R3a) is done. Mitigated by A3 (M3): the drift guard now
-      compares full column attributes + indexes, so a divergence fails CI — but the
-      two sources still exist, so this stays open until drizzle-kit collapses them.
+- [x] R3b Drizzle Kit generates the SQLite schema migrations. Existing tables
+      are adopted on first startup and the search index is rebuilt once.
 - [ ] A7 the public cache window after unpublish is mitigated (cut 300s → 60s),
       but true invalidation needs a CDN purge hook on publish/unpublish — only
       relevant once a CDN is in front of the API.
@@ -59,11 +56,9 @@ seams. ARCH-1/3/4 fixed in this pass (see DONE.md); ARCH-2/5 deferred.
       "idempotent" seed/import duplicates every feed whose stored URL differs
       from its normalized form (e.g. curated `https://blog.google/technology/ai/rss/`
       → normalized without the trailing slash → no conflict → second row, feed
-      ingested twice). Why deferred: the fix is a one-time data migration
-      (normalize all rows, merge collisions by keeping the oldest, accept stale
-      `feed_validators` keys) and needs the migration story decided first —
-      belongs with R3b (drizzle-kit migrations). Until then: safe on fresh DBs;
-      do not re-seed an existing production DB.
+      ingested twice). The one-time data migration is separate from R3b. Normalize
+      all rows, merge collisions by keeping the oldest and accept stale
+      `feed_validators` keys. Until then, avoid re-seeding existing production databases.
 - [x] **ARCH-5** _(DONE 2026-07-02, M3 as A2)_ `src/pipeline/pipeline.ts` accumulated
       every fetched item in memory with no per-feed bound; one broken/hostile feed
       could inflate `fetched` and the `insertNew` transaction unboundedly. Fixed:
@@ -145,7 +140,7 @@ returns its `runId`).
       column/index added to `schema.ts` or `client.ts` but not the other fails CI. Live
       bug fixed: `runs` now has the `cache_read_tokens`/`cache_write_tokens` columns
       (schema + bootstrap DDL + `ensureColumn` migration), and the pipeline records
-      per-run cache spend. The real single-source fix (drizzle-kit) stays open as R3b.
+      per-run cache spend. R3b subsequently replaced bootstrap DDL with migrations.
 - [x] **A4** _(DONE 2026-07-02, M3)_ Single-process run lock — the `running` boolean + 409 + stale-run sweep assume one process; two replicas would double-run and double-bill.
       Documented single-instance as a hard constraint (the chosen path): a boot-time log
       line, the README Railway section, and `docs/DEPLOY_RAILWAY.md` all state it, and
@@ -224,7 +219,7 @@ returns its `runId`).
 - [ ] Verification pass against hallucinations (cheap second call: "does every
       claim have a covering source?").
 - [ ] Semantic clustering with embeddings — if sources grow past ~30 feeds.
-- [ ] drizzle-kit migrations instead of bootstrap DDL — once the schema stabilizes.
+- [x] Drizzle Kit migrations instead of bootstrap DDL (R3b).
 - [ ] Retention cron for old `news_items` and `post_events` (+ periodic VACUUM).
       `news_items` grows slowly, but `post_events` is fed by a public unauthenticated
       write (`POST /api/posts/:id/events`), bounded today only by the global rate

@@ -20,6 +20,7 @@ RUN apt-get update \
   && gosu nobody true
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY drizzle ./drizzle
 COPY package.json ./
 # The OG-card font (vendored in dist/og/font-data.js) is Inter under OFL-1.1,
 # which requires the license to travel with the font in every distribution.

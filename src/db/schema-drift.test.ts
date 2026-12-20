@@ -1,11 +1,4 @@
-// The schema lives in two places — the drizzle definitions in schema.ts and the
-// bootstrap DDL (+ ensureColumn migrations) in client.ts. Until they collapse
-// into one source (drizzle-kit migrations, see TODO/backlog), this guards the
-// drift: every drizzle column must exist in the actually-created table, and
-// vice versa, so a column added to one place but not the other fails CI. Beyond
-// the column-name set, it also checks per-column TYPE / NULLABILITY / default
-// presence and the set of declared indexes — a mismatch in any of those is the
-// same class of two-sources-of-truth drift and must fail too.
+// Compare the migrated database with the current model, including generated unique indexes.
 process.env.DB_PATH = ':memory:';
 
 import assert from 'node:assert/strict';
@@ -40,7 +33,7 @@ interface PragmaIndex {
   origin: string; // 'c' = CREATE INDEX, 'u'/'pk' = auto from a UNIQUE/PK constraint
 }
 
-describe('schema.ts <-> bootstrap DDL drift', () => {
+describe('schema.ts <-> migration drift', () => {
   for (const table of tables) {
     const name = getTableName(table);
     const config = getTableConfig(table);
@@ -102,12 +95,11 @@ describe('schema.ts <-> bootstrap DDL drift', () => {
         }
       }
 
-      // (3) Index-name set equivalence. Exclude SQLite's auto-created indexes
-      // (names starting with `sqlite_autoindex_`): those back inline UNIQUE /
-      // PRIMARY KEY column constraints, which drizzle models as constraints, not
-      // as entries in `getTableConfig().indexes` — so they are legitimately
-      // absent from the drizzle side and must not be compared.
-      const drizzleIndexes = new Set(config.indexes.map((i) => i.config.name));
+      // Drizzle Kit emits a named unique index for each inline .unique() column.
+      const drizzleIndexes = new Set([
+        ...config.indexes.map((i) => i.config.name),
+        ...config.columns.filter((c) => c.isUnique).map((c) => c.uniqueName ?? `${name}_${c.name}_unique`),
+      ]);
       const liveIndexes = new Set(
         (sqlite.prepare(`PRAGMA index_list(${name})`).all() as PragmaIndex[])
           .map((r) => r.name)

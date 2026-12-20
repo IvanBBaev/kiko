@@ -204,6 +204,19 @@ npm run og:font        # regenerate the vendored OG-card font (needs fonttools)
 
 OpenAPI spec: `GET /openapi.json` (generated from the route schemas).
 
+### Database migrations
+
+The server and database CLIs apply pending migrations when they open SQLite.
+Before upgrading an existing deployment, back up the database with the previous
+version and stop other writers. The first upgrade preserves existing rows, adds
+missing legacy columns and rebuilds the full-text search index once. It leaves
+feed URLs unchanged (ARCH-2).
+
+Edit `src/db/schema.ts`, then run `npm run db:generate -- --name=change_name`.
+Review the SQL and commit the entire `drizzle/` change, including the journal
+and snapshots. Use `--custom` for features such as FTS5 triggers. Deploy
+`drizzle/` alongside `dist/`. Keep applied migrations immutable.
+
 ### Open Graph images
 
 `GET /og/posts/:id.png` renders a 1200×630 card (title, summary, source count,
