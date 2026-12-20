@@ -137,10 +137,9 @@ from the file's content, not its extension). Source URLs are normalized on
 insert (lowercased scheme/host; default ports, trailing slashes and fragments
 dropped; query kept verbatim), so trivial spelling variants of the same feed
 collapse to one registry row and seed/import re-runs stay idempotent on any
-database created after this policy. Rows written before it keep their original
-spelling — don't re-seed or re-import into such a pre-existing database until
-the one-time normalization migration lands (tracked in [TODO.md](TODO.md),
-ARCH-2). Ingestion fetches the enabled sources with bounded concurrency and
+database created after this policy. For older databases, [normalize existing
+feeds](#database-migrations) before re-seeding or importing. Ingestion fetches
+the enabled sources with bounded concurrency and
 **auto-disables** a feed after `SOURCE_DISABLE_THRESHOLD` consecutive failures,
 so dead feeds drop out on their own. Auto-disable has no automatic recovery by
 design: `npm run sources -- list` shows every disabled feed with its last error,
@@ -216,6 +215,16 @@ Edit `src/db/schema.ts`, then run `npm run db:generate -- --name=change_name`.
 Review the SQL and commit the entire `drizzle/` change, including the journal
 and snapshots. Use `--custom` for features such as FTS5 triggers. Deploy
 `drizzle/` alongside `dist/`. Keep applied migrations immutable.
+
+For registries populated before URL normalization, run `npm run sources:normalize`
+to preview the counts on the existing database in read-only mode. After checking
+the counts and taking a backup, stop writers and run
+`npm run sources:normalize -- --apply` once. In the runtime image, use
+`node dist/cli/normalize-sources.js` with the same optional `--apply` flag.
+Each collision keeps the lowest source ID with its name, enabled flag and
+health history. The transaction removes newer duplicates and rewrites the
+surviving URLs. Old validator keys remain untouched. A second preview should
+show zero changes.
 
 ### Open Graph images
 

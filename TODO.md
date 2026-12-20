@@ -49,16 +49,10 @@ Scope: the uncommitted working-tree changes (URL normalization, source
 re-enable CLI, OPML hardening, scheduler tests, Railway deploy) plus their
 seams. ARCH-1/3/4 fixed in this pass (see DONE.md); ARCH-2/5 deferred.
 
-- [ ] **ARCH-2** `src/db/sources-repository.ts:99` — URL normalization applies
-      only to new `add()` writes; rows written before the policy keep verbatim
-      URLs. On a pre-existing DB the unique constraint now means two different
-      things ("normalized" for new rows, "verbatim" for old), so re-running the
-      "idempotent" seed/import duplicates every feed whose stored URL differs
-      from its normalized form (e.g. curated `https://blog.google/technology/ai/rss/`
-      → normalized without the trailing slash → no conflict → second row, feed
-      ingested twice). The one-time data migration is separate from R3b. Normalize
-      all rows, merge collisions by keeping the oldest and accept stale
-      `feed_validators` keys. Until then, avoid re-seeding existing production databases.
+- [x] **ARCH-2** `npm run sources:normalize` previews legacy feed normalization.
+      The optional `--apply` transaction keeps the oldest row, preserves its
+      health state and leaves stale validator keys alone. Run before re-seeding
+      an older database.
 - [x] **ARCH-5** _(DONE 2026-07-02, M3 as A2)_ `src/pipeline/pipeline.ts` accumulated
       every fetched item in memory with no per-feed bound; one broken/hostile feed
       could inflate `fetched` and the `insertNew` transaction unboundedly. Fixed:
