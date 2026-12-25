@@ -2,6 +2,12 @@
 
 Completed work, newest first. Active items live in [TODO.md](TODO.md).
 
+## 2026-12-25 — Open Graph startup check
+
+- [x] **Boot-time OG smoke render** (`093f7ac`) — the server renders one synthetic
+      card before scheduling jobs. If rendering fails, it logs a warning about
+      native dependencies and continues startup.
+
 ## 2026-12-25 — Conditional GET for Open Graph images
 
 - [x] **OG image cache and ETag/304** (`a99f09c`) — public PNG responses now

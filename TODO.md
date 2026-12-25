@@ -209,8 +209,6 @@ returns its `runId`).
       reject every value that can be wrong, so this is ergonomics, not coverage.
 - [ ] Publish kiko's own multi-arch image (buildx amd64+arm64) — only once there
       is a registry to push to; today the service is built from source via compose.
-- [ ] Boot-time OG smoke render — surface a native-binary/libc mismatch at startup
-      (non-fatal warning) instead of on the first `/og/posts/:id.png` request.
 - [ ] Couple `*_LANGUAGE` to OG font coverage — validate the configured language
       against the bundled subset (Latin/Greek/Cyrillic), or add a Noto fallback for
       other scripts. Documented as a known limitation for now.
