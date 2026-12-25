@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { config } from '../config.js';
@@ -302,7 +302,20 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       void reply.header('Content-Type', 'image/png').header('Cross-Origin-Resource-Policy', 'cross-origin');
       // Only published cards (all an untrusted caller can reach) are publicly
       // cacheable; a draft rendered for a trusted reviewer must not be cached.
-      if (!trusted) void reply.header('Cache-Control', 'public, max-age=60');
+      if (!trusted) {
+        void reply.header('Cache-Control', 'public, max-age=60');
+        // Strong validator derived from the exact bytes served. Trusted (possibly
+        // draft) responses get no ETag so they can never be revalidated from a cache.
+        const etag = `"${createHash('sha256').update(png).digest('base64url')}"`;
+        void reply.header('ETag', etag);
+        const ifNoneMatch = req.headers['if-none-match'];
+        if (typeof ifNoneMatch === 'string') {
+          // Weak comparison (RFC 9110 §13.1.2): ignore W/ prefixes on the client's tags.
+          const opaque = (tag: string): string => tag.trim().replace(/^W\//, '');
+          const matches = ifNoneMatch.trim() === '*' || ifNoneMatch.split(',').some((tag) => opaque(tag) === etag);
+          if (matches) return reply.code(304).send();
+        }
+      }
       return reply.send(png);
     },
   );

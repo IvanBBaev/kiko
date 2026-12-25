@@ -251,6 +251,66 @@ describe('GET /og/posts/:id.png', () => {
     const res = await app.inject({ method: 'GET', url: '/api/posts/2' });
     assert.equal(res.json().ogImageUrl, '/og/posts/2.png');
   });
+
+  describe('conditional GET', () => {
+    const PUBLIC = '/og/posts/2.png';
+    const publicEtag = async (): Promise<string> => {
+      const res = await app.inject({ method: 'GET', url: PUBLIC });
+      return res.headers.etag as string;
+    };
+
+    it('sends a quoted strong SHA-256 ETag of the PNG bytes on public responses', async () => {
+      const { createHash } = await import('node:crypto');
+      const res = await app.inject({ method: 'GET', url: PUBLIC });
+      assert.equal(res.statusCode, 200);
+      const etag = res.headers.etag as string;
+      assert.equal(etag, `"${createHash('sha256').update(res.rawPayload).digest('base64url')}"`);
+      const again = await app.inject({ method: 'GET', url: PUBLIC });
+      assert.equal(again.headers.etag, etag, 'ETag is stable across requests');
+    });
+
+    const matching: Array<[string, (etag: string) => string]> = [
+      ['an exact match', (etag) => etag],
+      ['a weak match', (etag) => `W/${etag}`],
+      ['a match inside a comma-separated list', (etag) => `"nope", W/"other",${etag} `],
+      ['the wildcard', () => '*'],
+    ];
+    for (const [label, build] of matching) {
+      it(`returns an empty 304 for ${label}`, async () => {
+        const etag = await publicEtag();
+        const res = await app.inject({ method: 'GET', url: PUBLIC, headers: { 'if-none-match': build(etag) } });
+        assert.equal(res.statusCode, 304);
+        assert.equal(res.rawPayload.length, 0);
+        assert.equal(res.headers.etag, etag);
+        assert.match(res.headers['cache-control'] as string, /max-age=60/);
+      });
+    }
+
+    it('serves the full PNG when no tag matches', async () => {
+      const etag = await publicEtag();
+      const res = await app.inject({ method: 'GET', url: PUBLIC, headers: { 'if-none-match': '"nope", W/"other"' } });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.headers.etag, etag);
+      assert.ok(isPng(res.rawPayload));
+    });
+
+    it('never sends an ETag or 304 to a trusted caller, draft or published', async () => {
+      for (const url of ['/og/posts/1.png', PUBLIC]) {
+        const res = await app.inject({ method: 'GET', url, headers: { ...AUTH, 'if-none-match': '*' } });
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.headers.etag, undefined);
+        assert.ok(isPng(res.rawPayload));
+      }
+    });
+
+    it('keeps hidden and unknown cards 404 even for a wildcard', async () => {
+      for (const url of ['/og/posts/1.png', '/og/posts/9999.png']) {
+        const res = await app.inject({ method: 'GET', url, headers: { 'if-none-match': '*' } });
+        assert.equal(res.statusCode, 404);
+        assert.equal(res.headers.etag, undefined);
+      }
+    });
+  });
 });
 
 describe('engagement events + analytics', () => {
