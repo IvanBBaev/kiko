@@ -2,6 +2,8 @@ import { config } from './config.js';
 import { pipeline, runsRepo } from './container.js';
 import { sqlite, sweepInterruptedRuns } from './db/client.js';
 import { hasAnthropicCredentials } from './llm/client.js';
+import { SatoriOgRenderer } from './og/satori-renderer.js';
+import { runOgSmokeRender } from './og/smoke.js';
 import { shouldCatchUp } from './pipeline/catch-up.js';
 import { assertAuthConfig, buildApp } from './server/app.js';
 import { startEventsRetention, startScheduler } from './scheduler.js';
@@ -16,6 +18,8 @@ const HOST = config.host;
 assertAuthConfig({ host: HOST, token: config.apiToken });
 
 const app = await buildApp();
+// Boot-time OG smoke render: surfaces a native binary/libc mismatch as a nonfatal warning.
+await runOgSmokeRender(new SatoriOgRenderer(), (message) => app.log.warn(message));
 
 // Server boot: repair any run a crashed process left 'running'. Done here (not
 // at db module load) so CLIs that share the database don't touch a live run.
