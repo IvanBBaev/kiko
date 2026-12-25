@@ -2,6 +2,13 @@
 
 Completed work, newest first. Active items live in [TODO.md](TODO.md).
 
+## 2026-12-25 — Conditional GET for Open Graph images
+
+- [x] **OG image cache and ETag/304** (`a99f09c`) — public PNG responses now
+      include a strong ETag computed from the bytes returned by the existing
+      render cache. Matching requests receive an empty 304. Visibility checks
+      run first and trusted previews do not participate in revalidation.
+
 ## 2026-12-20 — SQLite upgrades and container checks
 
 - [x] **Docker Compose smoke** (`7dc9428`) — `npm run test:docker` passed on
