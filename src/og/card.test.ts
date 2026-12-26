@@ -98,6 +98,14 @@ describe('buildCardModel', () => {
     assert.match(buildCardModel(base, 'en').footer, /2026/);
   });
 
+  it('keeps the UTC publication day across midnight and year boundaries', () => {
+    const card = (createdAt: string, locale = 'en-US') =>
+      buildCardModel({ ...base, createdAt, sourceCount: 0 }, locale);
+    assert.equal(card('2026-01-01T00:01:00Z').footer, 'Jan 1, 2026');
+    assert.equal(card('2026-12-31T23:59:00Z').footer, 'Dec 31, 2026');
+    assert.equal(card('2026-01-01T01:00:00+02:00', 'en_US').footer, '2025-12-31');
+  });
+
   it('falls back to the ISO date for an invalid locale', () => {
     // "en_US" (underscore) is not a valid BCP-47 tag — Intl throws RangeError.
     assert.match(buildCardModel(base, 'en_US').footer, /2026-06-13$/);

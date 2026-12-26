@@ -54,10 +54,12 @@ function formatDate(iso: string, locale: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
   try {
-    return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' }).format(date);
+    return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(
+      date,
+    );
   } catch {
     // An invalid locale tag (e.g. "en_US" with an underscore) throws RangeError.
-    return iso.slice(0, 10);
+    return date.toISOString().slice(0, 10);
   }
 }
 
