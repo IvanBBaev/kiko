@@ -29,6 +29,16 @@ describe('SourcesRepository', () => {
     assert.equal(c.enabled, c.total, 'all are enabled before any disable');
   });
 
+  it('stores the first 500 code points of a failure without splitting a pair', async () => {
+    const url = 'https://unicode.example/feed';
+    await repo.add({ name: 'Unicode', url });
+    const source = (await repo.listEnabled()).find((x) => x.url === url)!;
+    const prefix = 'x'.repeat(499) + '🚀';
+    await repo.recordError(source.id, prefix + 'more', 5);
+    const after = (await repo.listEnabled()).find((x) => x.id === source.id)!;
+    assert.equal(after.lastError, prefix);
+  });
+
   it('recordOk clears the failure state', async () => {
     const s = (await repo.listEnabled()).find((x) => x.url === 'https://alpha.example/feed')!;
     await repo.recordError(s.id, 'boom', 5);

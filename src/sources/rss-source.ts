@@ -2,6 +2,7 @@ import Parser from 'rss-parser';
 import { contentHash } from '../core/dedupe.js';
 import type { FeedValidators, FeedValidatorStore, FetchOptions, NewsSource } from '../core/ports.js';
 import type { FetchedItem } from '../core/types.js';
+import { truncateCodePoints } from '../core/text.js';
 import { safeFetch } from '../core/url.js';
 import { log } from '../log.js';
 
@@ -11,18 +12,6 @@ export function stripHtml(html: string): string {
     .replace(/&[a-zA-Z#0-9]+;/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function truncateSummary(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  let count = 0;
-  let end = 0;
-  for (const ch of text) {
-    if (count === maxChars) return text.slice(0, end);
-    end += ch.length;
-    count++;
-  }
-  return text;
 }
 
 /** Feed dates are untrusted input — an invalid one must not throw mid-run. */
@@ -116,7 +105,7 @@ export class RssSource implements NewsSource {
       if (publishedAt && new Date(publishedAt).getTime() < cutoff) continue;
 
       const rawSummary = item.contentSnippet ?? item.content ?? '';
-      const summary = truncateSummary(stripHtml(rawSummary), summaryMaxChars) || null;
+      const summary = truncateCodePoints(stripHtml(rawSummary), summaryMaxChars) || null;
 
       items.push({
         source: this.name,

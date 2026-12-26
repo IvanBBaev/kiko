@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { truncateCodePoints } from '../core/text.js';
 import { normalizeUrl } from '../core/url.js';
 import { db } from './client.js';
 import { sources, type Source } from './schema.js';
@@ -54,7 +55,7 @@ export class SourcesRepository {
       .update(sources)
       .set({
         errorCount: sql`${sources.errorCount} + 1`,
-        lastError: message.slice(0, 500),
+        lastError: truncateCodePoints(message, 500),
         lastErrorAt: new Date().toISOString(),
         enabled: sql`case when ${sources.errorCount} + 1 >= ${disableThreshold} then 0 else ${sources.enabled} end`,
       })
