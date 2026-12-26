@@ -2,6 +2,13 @@
 
 Completed work, newest first. Active items live in [TODO.md](TODO.md).
 
+## 2026-12-26 — News item retention
+
+- [x] **`news_items` retention + periodic VACUUM** (`7dc4e99`) — opt-in
+      `NEWS_RETENTION_DAYS`: a nightly job deletes old dated items and compacts the
+      database file when a quarter of it is free. Undated items stay, so a feed
+      cannot bring one back as new. The `post_events` half was already done (S3).
+
 ## 2026-12-25 — Open Graph startup check
 
 - [x] **Boot-time OG smoke render** (`093f7ac`) — the server renders one synthetic
