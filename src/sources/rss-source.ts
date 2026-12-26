@@ -13,6 +13,18 @@ export function stripHtml(html: string): string {
     .trim();
 }
 
+function truncateSummary(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let count = 0;
+  let end = 0;
+  for (const ch of text) {
+    if (count === maxChars) return text.slice(0, end);
+    end += ch.length;
+    count++;
+  }
+  return text;
+}
+
 /** Feed dates are untrusted input — an invalid one must not throw mid-run. */
 export function safeIsoDate(value: string | undefined): string | null {
   if (!value) return null;
@@ -104,7 +116,7 @@ export class RssSource implements NewsSource {
       if (publishedAt && new Date(publishedAt).getTime() < cutoff) continue;
 
       const rawSummary = item.contentSnippet ?? item.content ?? '';
-      const summary = stripHtml(rawSummary).slice(0, summaryMaxChars) || null;
+      const summary = truncateSummary(stripHtml(rawSummary), summaryMaxChars) || null;
 
       items.push({
         source: this.name,

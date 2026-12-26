@@ -256,6 +256,17 @@ describe('RssSource.fetch', () => {
     assert.equal(items.length, 2, 'MAX_ITEMS_PER_FETCH bound is enforced');
   });
 
+  it('caps RSS summaries by code point', async () => {
+    const xmlItems =
+      '<item><title>Synthetic item</title><link>https://example.com/item</link><description>A😀BC</description></item>';
+    stubFetch(feedResponse(rss(xmlItems)));
+    const items = await new RssSource('ExampleFeed', FEED_URL, new FakeValidatorStore()).fetch({
+      ...DEFAULT_OPTS,
+      summaryMaxChars: 2,
+    });
+    assert.equal(items[0]?.summary, 'A😀');
+  });
+
   it('truncates a summary to summaryMaxChars', async () => {
     const long = 'x'.repeat(500);
     const xml = rss(
