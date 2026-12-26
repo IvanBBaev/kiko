@@ -6,7 +6,7 @@ import { SatoriOgRenderer } from './og/satori-renderer.js';
 import { runOgSmokeRender } from './og/smoke.js';
 import { shouldCatchUp } from './pipeline/catch-up.js';
 import { assertAuthConfig, buildApp } from './server/app.js';
-import { startEventsRetention, startScheduler } from './scheduler.js';
+import { startEventsRetention, startNewsRetention, startScheduler } from './scheduler.js';
 
 // The bind host for the HTTP listener. Kept as a variable (not inlined into
 // listen) so the fail-closed auth check below sees exactly what we bind to.
@@ -35,6 +35,7 @@ app.log.info(
 
 const job = startScheduler(app.log);
 const retentionJob = startEventsRetention(app.log);
+const newsRetentionJob = startNewsRetention(app.log);
 
 // Only the anthropic synthesis mode needs API credentials; `none` (ingest only)
 // does not.
@@ -82,6 +83,7 @@ async function shutdown(signal: string): Promise<void> {
   app.log.info(`${signal} received — shutting down`);
   job?.stop();
   retentionJob?.stop();
+  newsRetentionJob?.stop();
   await app.close();
 
   // Give an in-flight pipeline run a grace window to finish persisting

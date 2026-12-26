@@ -6,9 +6,10 @@ import { afterEach, describe, it } from 'node:test';
 import type { Cron } from 'croner';
 import type { PipelineResult } from './pipeline/pipeline.js';
 
-const { startScheduler, nextScheduledRun, startEventsRetention, retentionCutoff, sweepEventsOnce } =
+const { startScheduler, nextScheduledRun, startEventsRetention, startNewsRetention, retentionCutoff, sweepEventsOnce } =
   await import('./scheduler.js');
 type SchedulerDeps = NonNullable<Parameters<typeof startScheduler>[1]>;
+type NewsRetentionDeps = NonNullable<Parameters<typeof startNewsRetention>[1]>;
 type RetentionDeps = NonNullable<Parameters<typeof startEventsRetention>[1]>;
 
 const okResult: PipelineResult = { runId: 42, status: 'ok', itemsFetched: 0, itemsNew: 0, postsCreated: 0 };
@@ -225,5 +226,72 @@ describe('startEventsRetention', () => {
     );
     await retentionJob!.trigger();
     assert.ok(log.errors.some((e) => e.msg.includes('retention sweep failed')));
+  });
+});
+
+describe('startNewsRetention', () => {
+  function makeNewsDeps(over: Partial<NewsRetentionDeps> = {}) {
+    const calls: string[] = [];
+    const deps: NewsRetentionDeps = {
+      retentionDays: 180,
+      timezone: 'UTC',
+      news: {
+        async deleteOlderThan(cutoffIso: string): Promise<number> {
+          calls.push(`delete ${cutoffIso}`);
+          return 3;
+        },
+      },
+      vacuum: () => {
+        calls.push('vacuum');
+        return true;
+      },
+      isPipelineRunning: () => false,
+      now: () => Date.parse('2026-06-30T00:00:00.000Z'),
+      ...over,
+    };
+    return { calls, deps };
+  }
+
+  it('schedules nothing when the window is 0', () => {
+    const log = makeLog();
+    retentionJob = startNewsRetention(log, makeNewsDeps({ retentionDays: 0 }).deps);
+    assert.equal(retentionJob, null);
+    assert.ok(log.infos.some((m) => m.includes('retention disabled')));
+  });
+
+  it('deletes past the window first, then compacts', async () => {
+    const log = makeLog();
+    const { calls, deps } = makeNewsDeps({ retentionDays: 90 });
+    retentionJob = startNewsRetention(log, deps);
+    await retentionJob!.trigger();
+    assert.deepEqual(calls, ['delete 2026-04-01T00:00:00.000Z', 'vacuum']);
+    assert.ok(log.infos.some((m) => m.includes('removed 3 rows older than 90d')));
+    assert.ok(log.infos.some((m) => m.includes('compacted')));
+  });
+
+  it('touches nothing while a pipeline run is in progress', async () => {
+    const { calls, deps } = makeNewsDeps({ isPipelineRunning: () => true });
+    retentionJob = startNewsRetention(makeLog(), deps);
+    await retentionJob!.trigger();
+    assert.deepEqual(calls, []);
+  });
+
+  it('logs a failed sweep without crashing', async () => {
+    const log = makeLog();
+    const { deps } = makeNewsDeps({
+      vacuum: () => {
+        throw new Error('disk full');
+      },
+    });
+    retentionJob = startNewsRetention(log, deps);
+    await retentionJob!.trigger();
+    assert.ok(log.errors.some((e) => e.msg.includes('retention sweep failed')));
+  });
+
+  it('degrades to disabled on an invalid timezone instead of throwing', () => {
+    const log = makeLog();
+    retentionJob = startNewsRetention(log, makeNewsDeps({ timezone: 'Not/AZone' }).deps);
+    assert.equal(retentionJob, null);
+    assert.ok(log.errors.some((e) => e.msg.includes('Failed to schedule news_items retention')));
   });
 });

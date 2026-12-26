@@ -122,6 +122,12 @@ only** — a draft's title never leaks — and `/api/runs` strips the raw
 (`OG_CACHE_SIZE`), bounds concurrent renders (`OG_RENDER_CONCURRENCY`), and is
 per-IP rate-limited (`OG_RATE_LIMIT_MAX`, default 60/min).
 
+**News retention.** Set `NEWS_RETENTION_DAYS` to delete `news_items` older than
+that many days in a nightly job, which also compacts the database file once a
+quarter of it is free. It is off by default (`0`) and must exceed
+`MAX_ITEM_AGE_DAYS`. Items without a date are kept, because a feed could bring
+them back as new. Posts keep their own copy of the source links.
+
 **Public-bind safety.** Binding kiko to a non-loopback host (the default
 `0.0.0.0` in Docker) **without `API_TOKEN`** would leave the mutating and
 operator endpoints open, so the process **fails closed and refuses to start**.

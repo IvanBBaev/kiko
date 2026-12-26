@@ -154,6 +154,15 @@ export const config = {
     rateLimitMax: int('EVENTS_RATE_LIMIT_MAX', process.env.EVENTS_RATE_LIMIT_MAX, 30),
   },
 
+  news: {
+    /**
+     * Retention window (days) for `news_items`. A daily cron deletes dated items
+     * published and fetched before it. Must exceed MAX_ITEM_AGE_DAYS (checked
+     * below). 0 (the default) keeps everything, so an upgrade never deletes data.
+     */
+    retentionDays: int('NEWS_RETENTION_DAYS', process.env.NEWS_RETENTION_DAYS, 0),
+  },
+
   og: {
     /** LRU capacity for rendered OG PNGs (keyed by post id + version). 0 disables. */
     cacheSize: int('OG_CACHE_SIZE', process.env.OG_CACHE_SIZE, 256),
@@ -196,6 +205,14 @@ export const config = {
     linkedin: process.env.LINKEDIN_LANGUAGE ?? baseLanguage,
   },
 } as const;
+
+// Deleting an item forgets that it was seen. A window inside the ingest age limit
+// would let the feeds hand the same item back as new, and digest it twice.
+if (config.news.retentionDays > 0 && config.news.retentionDays <= config.pipeline.maxItemAgeDays) {
+  throw new Error(
+    `Invalid config: NEWS_RETENTION_DAYS (${config.news.retentionDays}) must be greater than MAX_ITEM_AGE_DAYS (${config.pipeline.maxItemAgeDays}), or 0 to keep everything`,
+  );
+}
 
 // A digest needs at least min stories before it's worth synthesizing, so the
 // min must not exceed the max — otherwise every run silently skips.

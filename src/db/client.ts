@@ -28,4 +28,20 @@ export function sweepInterruptedRuns(): void {
     WHERE status = 'running'`);
 }
 
+/** Rebuild the file only when at least this share of its pages is free. */
+const VACUUM_MIN_FREE_RATIO = 0.25;
+
+/**
+ * Give the space freed by the retention sweeps back to the filesystem. VACUUM
+ * rewrites the whole file and blocks the process meanwhile, so it runs only when
+ * enough of the file is free pages. Returns whether it ran.
+ */
+export function vacuumIfFragmented(database = sqlite): boolean {
+  const pages = database.pragma('page_count', { simple: true }) as number;
+  const free = database.pragma('freelist_count', { simple: true }) as number;
+  if (pages === 0 || free / pages < VACUUM_MIN_FREE_RATIO) return false;
+  database.exec('VACUUM');
+  return true;
+}
+
 export { sqlite };

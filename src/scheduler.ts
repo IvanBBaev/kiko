@@ -1,6 +1,7 @@
 import { Cron } from 'croner';
 import { config } from './config.js';
-import { eventsRepo, pipeline } from './container.js';
+import { eventsRepo, newsRepo, pipeline } from './container.js';
+import { vacuumIfFragmented } from './db/client.js';
 
 /**
  * What the scheduler needs from the outside world — injectable so tests can
@@ -10,6 +11,17 @@ import { eventsRepo, pipeline } from './container.js';
 export interface SchedulerDeps {
   schedule: { cron: string; scheduleEnabled: boolean; timezone: string | null };
   pipeline: { isRunning(): boolean; run(): Promise<{ runId: number; status: string }> };
+}
+
+/** What the news-retention cron needs — injectable for the same reason. */
+export interface NewsRetentionDeps {
+  retentionDays: number;
+  timezone: string | null;
+  news: { deleteOlderThan(cutoffIso: string): Promise<number> };
+  /** Compacts the database file when worthwhile; returns whether it did. */
+  vacuum: () => boolean;
+  isPipelineRunning: () => boolean;
+  now?: () => number;
 }
 
 /** What the events-retention cron needs — injectable for the same reason. */
@@ -23,6 +35,7 @@ export interface RetentionDeps {
 
 let job: Cron | null = null;
 let retentionJob: Cron | null = null;
+let newsRetentionJob: Cron | null = null;
 
 /** Next scheduled pipeline fire time, for /health introspection. */
 export function nextScheduledRun(): string | null {
@@ -134,4 +147,63 @@ export function startEventsRetention(
     `post_events retention scheduled (window ${deps.retentionDays}d, next: ${retentionJob.nextRun()?.toISOString() ?? 'n/a'})`,
   );
   return retentionJob;
+}
+
+/**
+ * Daily cron that prunes `news_items` past the retention window, then compacts
+ * the database file if the sweeps (this one and the events one, which runs
+ * earlier) left enough free pages. Skips a night when a pipeline run is in
+ * flight, because VACUUM blocks the process. Off unless NEWS_RETENTION_DAYS is
+ * set. Never throws at boot, like the other jobs here.
+ */
+export function startNewsRetention(
+  log: {
+    info: (msg: string) => void;
+    error: (obj: unknown, msg: string) => void;
+  },
+  deps: NewsRetentionDeps = {
+    retentionDays: config.news.retentionDays,
+    timezone: config.pipeline.timezone,
+    news: newsRepo,
+    vacuum: vacuumIfFragmented,
+    isPipelineRunning: () => pipeline.isRunning(),
+  },
+): Cron | null {
+  newsRetentionJob?.stop();
+  newsRetentionJob = null;
+
+  if (deps.retentionDays <= 0) {
+    log.info('news_items retention disabled (NEWS_RETENTION_DAYS=0)');
+    return null;
+  }
+
+  // 03:45 daily — after the 03:30 events sweep, so one VACUUM covers both.
+  try {
+    newsRetentionJob = new Cron(
+      '45 3 * * *',
+      { protect: true, ...(deps.timezone ? { timezone: deps.timezone } : {}) },
+      async () => {
+        if (deps.isPipelineRunning()) {
+          log.info('news_items retention skipped — a pipeline run is in progress');
+          return;
+        }
+        try {
+          const cutoff = retentionCutoff((deps.now ?? Date.now)(), deps.retentionDays);
+          const removed = await deps.news.deleteOlderThan(cutoff);
+          if (removed > 0) log.info(`news_items retention: removed ${removed} rows older than ${deps.retentionDays}d`);
+          if (deps.vacuum()) log.info('database compacted (VACUUM)');
+        } catch (err) {
+          log.error(err, 'news_items retention sweep failed');
+        }
+      },
+    );
+  } catch (err) {
+    log.error(err, 'Failed to schedule news_items retention — disabled, server still starting');
+    return null;
+  }
+
+  log.info(
+    `news_items retention scheduled (window ${deps.retentionDays}d, next: ${newsRetentionJob.nextRun()?.toISOString() ?? 'n/a'})`,
+  );
+  return newsRetentionJob;
 }

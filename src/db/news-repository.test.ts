@@ -69,3 +69,45 @@ describe('NewsRepository.selectPending', () => {
     assert.equal(top[0]!.title, 'undated', 'an undated item fetched now outranks a 2020-dated one');
   });
 });
+
+describe('NewsRepository.deleteOlderThan', () => {
+  const OLD = '2026-01-01T00:00:00.000Z';
+  const CUTOFF = '2026-03-01T00:00:00.000Z';
+  const RECENT = '2026-06-01T00:00:00.000Z';
+
+  it('removes only dated items published and fetched before the cutoff', async () => {
+    await db.delete(newsItems);
+    const row = (title: string, publishedAt: string | null, fetchedAt: string, status = 'digested') => ({
+      source: 's',
+      title,
+      url: title,
+      contentHash: title,
+      publishedAt,
+      fetchedAt,
+      status,
+    });
+    await db
+      .insert(newsItems)
+      .values([
+        row('old-digested', OLD, OLD),
+        row('old-pending', OLD, OLD, 'new'),
+        row('old-story-fetched-recently', OLD, RECENT),
+        row('at-cutoff', CUTOFF, CUTOFF),
+        row('undated', null, OLD),
+        row('recent', RECENT, RECENT),
+      ]);
+
+    assert.equal(await new NewsRepository().deleteOlderThan(CUTOFF), 2);
+    const left = (await db.select().from(newsItems)).map((r) => r.title);
+    assert.deepEqual(left, ['old-story-fetched-recently', 'at-cutoff', 'undated', 'recent']);
+  });
+
+  it('still recognizes an old undated item when its feed lists it again', async () => {
+    await db.delete(newsItems);
+    const undated = item({ url: 'https://x/undated', contentHash: 'undated' });
+    const repo = new NewsRepository();
+    await repo.insertNew([undated]);
+    await repo.deleteOlderThan('2999-01-01T00:00:00.000Z');
+    assert.equal(await repo.insertNew([undated]), 0, 'not stored as new, so not digested twice');
+  });
+});

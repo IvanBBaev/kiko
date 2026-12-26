@@ -51,6 +51,9 @@ under Unreleased until 0.1.0 is tagged.
   over the golden set and its report checked in (`src/eval/baseline.json`), so
   `npm run check` catches scorer/golden-set drift without an API key. `npm run
 eval` stays the manual real-Opus gate.
+- Optional `news_items` retention (`NEWS_RETENTION_DAYS`, off by default): a
+  nightly job deletes old dated items and compacts the database file when a
+  quarter of it is free.
 
 ### Changed
 

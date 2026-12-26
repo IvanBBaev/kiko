@@ -1,4 +1,4 @@
-import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { chunk } from '../core/chunk.js';
 import type { FetchedItem } from '../core/types.js';
 import { log } from '../log.js';
@@ -80,6 +80,22 @@ export class NewsRepository {
     }
 
     return insertedCount;
+  }
+
+  /**
+   * Delete items both published and fetched strictly before `cutoffIso`,
+   * whatever their status. Returns the number of rows removed.
+   *
+   * Undated items are kept on purpose (NULL never satisfies `<`): the feed age
+   * filter cannot reject them, so a feed that still lists one would bring it back
+   * as 'new'. Posts keep their own `sources` snapshot, so their citations survive
+   * the deletion of the items behind them.
+   */
+  async deleteOlderThan(cutoffIso: string): Promise<number> {
+    const result = await this.database
+      .delete(newsItems)
+      .where(and(lt(newsItems.publishedAt, cutoffIso), lt(newsItems.fetchedAt, cutoffIso)));
+    return result.changes;
   }
 
   /**

@@ -197,11 +197,8 @@ returns its `runId`).
 - [ ] Verification pass against hallucinations (cheap second call: "does every
       claim have a covering source?").
 - [ ] Semantic clustering with embeddings — if sources grow past ~30 feeds.
-- [ ] Retention cron for old `news_items` and `post_events` (+ periodic VACUUM).
-      `news_items` grows slowly, but `post_events` is fed by a public unauthenticated
-      write (`POST /api/posts/:id/events`), bounded today only by the global rate
-      limiter — add retention before high-volume production. Optionally gate that
-      endpoint behind an `ANALYTICS_TOKEN` and/or batch events if abuse appears.
+- [ ] Gate `POST /api/posts/:id/events` behind an `ANALYTICS_TOKEN` and/or batch
+      events, if abuse appears (retention and the per-IP cap already bound it).
 - [ ] LinkedIn API integration for direct publishing (now: copy-paste from
       `/api/posts?kind=linkedin`).
 - [ ] Review/approval workflow UI (now: publish/unpublish via API).
