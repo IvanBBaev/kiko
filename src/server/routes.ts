@@ -43,10 +43,8 @@ function serializeRun(row: Run): Omit<Run, 'error'> {
 function xmlEscape(value: string): string {
   return (
     value
-      // Strip control characters illegal in XML 1.0 (everything below 0x20
-      // except tab/LF/CR) — one stray char makes the whole feed not well-formed.
-      // eslint-disable-next-line no-control-regex -- intentionally stripping XML-1.0-illegal control chars
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+      // Keep only XML 1.0 characters, including supplementary Unicode code points.
+      .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')

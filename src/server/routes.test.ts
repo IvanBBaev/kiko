@@ -129,6 +129,20 @@ describe('GET /api/posts/search (draft visibility)', () => {
 });
 
 describe('GET /feed.xml', () => {
+  it('strips XML-illegal characters from feed descriptions', async () => {
+    const { eq } = await import('drizzle-orm');
+    try {
+      await db.update(posts).set({ summary: 'Hi \u{1F600} &\tok\uFFFE\uFFFF' }).where(eq(posts.id, 2));
+      const res = await app.inject({ method: 'GET', url: '/feed.xml' });
+      assert.equal(res.statusCode, 200);
+      assert.ok(res.body.includes('<description>Hi \u{1F600} &amp;\tok</description>'));
+      assert.ok(!res.body.includes('\uFFFE'));
+      assert.ok(!res.body.includes('\uFFFF'));
+    } finally {
+      await db.update(posts).set({ summary: 'pub' }).where(eq(posts.id, 2));
+    }
+  });
+
   it('serves a feed with an absolute link for published posts only', async () => {
     const res = await app.inject({ method: 'GET', url: '/feed.xml' });
     assert.equal(res.statusCode, 200);
