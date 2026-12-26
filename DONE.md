@@ -2,6 +2,13 @@
 
 Completed work, newest first. Active items live in [TODO.md](TODO.md).
 
+## 2026-12-26 — Open Graph language check
+
+- [x] **`*_LANGUAGE` checked against OG font coverage** (`7a96078`) — the server
+      warns at startup when a configured language is not a language code or needs
+      letters outside the vendored font subset (including Vietnamese). No fallback
+      font was added, so those cards still show missing glyphs.
+
 ## 2026-12-26 — News item retention
 
 - [x] **`news_items` retention + periodic VACUUM** (`7dc4e99`) — opt-in
