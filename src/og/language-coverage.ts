@@ -38,7 +38,7 @@ export function ogLanguageWarning(name: string, language: string): string | null
 /** Warnings for the configured channel languages, one per distinct language. */
 export function ogLanguageWarnings(languages: { site: string; linkedin: string }): string[] {
   const warnings = [ogLanguageWarning('SITE_LANGUAGE', languages.site)];
-  if (languages.linkedin !== languages.site) {
+  if (languages.linkedin.toLowerCase() !== languages.site.toLowerCase()) {
     warnings.push(ogLanguageWarning('LINKEDIN_LANGUAGE', languages.linkedin));
   }
   return warnings.filter((w) => w !== null);

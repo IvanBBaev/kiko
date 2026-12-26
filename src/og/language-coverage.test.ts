@@ -43,6 +43,13 @@ describe('ogLanguageWarnings', () => {
     assert.deepEqual(rest, []);
   });
 
+  it('reports equivalent language tags once and preserves the configured spelling', () => {
+    const [warning, ...rest] = ogLanguageWarnings({ site: 'ja-JP', linkedin: 'JA-jp' });
+    assert.match(warning ?? '', /^SITE_LANGUAGE="ja-JP"/);
+    assert.deepEqual(rest, []);
+    assert.equal(ogLanguageWarnings({ site: 'ja-JP', linkedin: 'ja-CN' }).length, 2);
+  });
+
   it('reports a shared language once', () => {
     assert.equal(ogLanguageWarnings({ site: 'ja', linkedin: 'ja' }).length, 1);
   });
