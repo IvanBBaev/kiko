@@ -246,7 +246,8 @@ is a subset of [Inter](https://rsms.me/inter/) (OFL-1.1, see
 [docs/licenses/Inter-OFL.txt](docs/licenses/Inter-OFL.txt)) vendored as base64
 in `src/og/font-data.ts`; regenerate it with `npm run og:font` (needs `python3`
 with `fonttools`). The subset covers **Latin, Greek and Cyrillic** — a post title
-in another script (e.g. Arabic, Hebrew, CJK) renders with missing glyphs, so widen
+in another script (e.g. Arabic, Hebrew, CJK) or in Vietnamese renders with missing
+glyphs, and the server logs a warning at startup when a `*_LANGUAGE` needs one. Widen
 the subset ranges in `scripts/build-og-font.mjs` before setting a `*_LANGUAGE` to
 such a language.
 
