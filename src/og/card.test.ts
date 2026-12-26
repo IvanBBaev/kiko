@@ -46,6 +46,12 @@ describe('postToCardData', () => {
 });
 
 describe('buildCardModel', () => {
+  it('falls back to the default badge for inherited property names', () => {
+    for (const kind of ['constructor', 'toString', '__proto__']) {
+      assert.equal(buildCardModel({ ...base, kind }, 'en').badge, 'AI NEWS DIGEST');
+    }
+  });
+
   it('falls back to Untitled for a null or blank title', () => {
     assert.equal(buildCardModel({ ...base, title: null }, 'en').title, 'Untitled');
     assert.equal(buildCardModel({ ...base, title: '   ' }, 'en').title, 'Untitled');

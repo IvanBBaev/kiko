@@ -70,7 +70,7 @@ export function buildCardModel(card: OgCardData, locale: string): CardModel {
   const title = clamp((card.title ?? '').trim() || 'Untitled', MAX_TITLE_CHARS);
   const trimmedSummary = (card.summary ?? '').trim();
   const summary = trimmedSummary ? clamp(trimmedSummary, MAX_SUMMARY_CHARS) : null;
-  const badge = BADGES[card.kind] ?? 'AI NEWS DIGEST';
+  const badge = Object.hasOwn(BADGES, card.kind) ? (BADGES[card.kind] ?? 'AI NEWS DIGEST') : 'AI NEWS DIGEST';
 
   const footerParts: string[] = [];
   if (card.sourceCount > 0) footerParts.push(`${card.sourceCount} source${card.sourceCount === 1 ? '' : 's'}`);
