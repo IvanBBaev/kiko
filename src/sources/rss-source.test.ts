@@ -259,6 +259,30 @@ describe('RssSource.fetch', () => {
     );
   });
 
+  it('skips unusable article links before they consume the feed cap', async () => {
+    const links = [
+      'data:text/plain,example',
+      'mailto:news@example.test',
+      'https://',
+      'https://[broken',
+      'https://reader@example.test/private',
+      'https://example.test/a\nnext',
+      'https://example.test/a b',
+      'https://example.test/news?q=a%20b#part',
+      'http://example.test/story',
+    ];
+    const xml = rss(links.map((link) => itemAt('Story', link, 0)).join(''));
+    stubFetch(feedResponse(xml));
+    const source = new RssSource('ExampleFeed', FEED_URL, new FakeValidatorStore());
+
+    const items = await source.fetch({ ...DEFAULT_OPTS, maxItems: 2 });
+
+    assert.deepEqual(
+      items.map((item) => item.url),
+      links.slice(-2),
+    );
+  });
+
   it('caps the batch at maxItems and stops early', async () => {
     const xml = rss(
       itemAt('One', 'https://ex.com/1', -1000) +

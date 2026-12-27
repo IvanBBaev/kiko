@@ -21,6 +21,17 @@ export function safeIsoDate(value: string | undefined): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+// Article links are printed verbatim in citations. Validate locally without fetching them.
+function isArticleLink(raw: string): boolean {
+  if (!/^https?:\/\/[^/]/i.test(raw) || /[\s\\<>]/u.test(raw)) return false;
+  try {
+    const url = new URL(raw);
+    return !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 // Identifiable UA — some publishers throttle or block unknown/default bots.
 const USER_AGENT = 'kiko-news-aggregator/0.1 (+https://github.com/ivanbaev)';
 
@@ -90,7 +101,7 @@ export class RssSource implements NewsSource {
 
       const title = item.title?.trim();
       const url = item.link?.trim();
-      if (!title || !url) continue;
+      if (!title || !url || !isArticleLink(url)) continue;
 
       let publishedAt = safeIsoDate(item.isoDate) ?? safeIsoDate(item.pubDate);
       // A future-dated item would otherwise sort first and lead the digest as
