@@ -30,6 +30,21 @@ describe('parseOpml', () => {
     assert.deepEqual(parseOpml(xml), [{ name: 'Single', url: 'https://s.example/feed' }]);
   });
 
+  it('reads spaced attributes and quoted greater-than signs without treating other attributes as feeds', () => {
+    const xml = `<opml><body>
+      <outline title = "A > B" xmlUrl = 'https://a.example/feed'/>
+      <!-- <outline xmlUrl="https://comment.example/feed"/> -->
+      <![CDATA[<outline xmlUrl="https://example.test/hidden"/>]]>
+      <outline data-xmlUrl="https://ignored.example/feed"/>
+      <outline text='Example xmlUrl="https://ignored.example/rss"'/>
+      <outline title=" " text=" Fallback " xmlUrl="https://b.example/feed"/>
+    </body></opml>`;
+    assert.deepEqual(parseOpml(xml), [
+      { name: 'A > B', url: 'https://a.example/feed' },
+      { name: 'Fallback', url: 'https://b.example/feed' },
+    ]);
+  });
+
   it('does not double-decode escaped entities in names', () => {
     const xml = `<opml><body><outline title="A &amp;amp; B" xmlUrl="https://d.example/feed"/></body></opml>`;
     assert.deepEqual(parseOpml(xml), [{ name: 'A &amp; B', url: 'https://d.example/feed' }]);

@@ -14,11 +14,14 @@ function decodeXmlEntities(s: string): string {
     .replaceAll('&amp;', '&');
 }
 
-/** Read an attribute value from a tag, accepting either single or double quotes. */
-const attr = (tag: string, name: string): string | undefined => {
-  const m = new RegExp(`\\b${name}=("([^"]*)"|'([^']*)')`, 'i').exec(tag);
-  return m ? (m[2] ?? m[3]) : undefined;
-};
+// Consume each complete quoted value so examples inside a title cannot become attributes.
+function attributes(tag: string): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const match of tag.matchAll(/\s([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    values.set(match[1]!.toLowerCase(), decodeXmlEntities(match[2] ?? match[3]!).trim());
+  }
+  return values;
+}
 
 /**
  * Extract feeds from an OPML file (the standard feed-reader export format).
@@ -29,14 +32,14 @@ const attr = (tag: string, name: string): string | undefined => {
  */
 export function parseOpml(xml: string): NewSource[] {
   const out: NewSource[] = [];
-  for (const m of xml.matchAll(/<outline\b[^>]*>/gi)) {
-    const tag = m[0];
-    const rawUrl = attr(tag, 'xmlUrl');
-    if (!rawUrl) continue;
-    const url = decodeXmlEntities(rawUrl).trim();
-    if (!/^https?:\/\//i.test(url)) continue;
-    const name = attr(tag, 'title') ?? attr(tag, 'text');
-    out.push({ name: name ? decodeXmlEntities(name).trim() : url, url });
+  // Only an unquoted '>' closes an outline. Skip comments and CDATA as whole blocks.
+  const tags = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<outline(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+  for (const [tag] of xml.matchAll(tags)) {
+    if (tag.startsWith('<!')) continue;
+    const attrs = attributes(tag);
+    const url = attrs.get('xmlurl');
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    out.push({ name: attrs.get('title') || attrs.get('text') || url, url });
   }
   return out;
 }
