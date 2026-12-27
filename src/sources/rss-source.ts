@@ -74,11 +74,6 @@ export class RssSource implements NewsSource {
       throw new Error(`HTTP ${response.status} for ${this.feedUrl}`);
     }
 
-    await this.validatorStore.set(this.feedUrl, {
-      etag: response.headers.get('etag'),
-      lastModified: response.headers.get('last-modified'),
-    });
-
     const feed = await parser.parseString(await response.text());
     const now = Date.now();
     const cutoff = now - maxAgeDays * 24 * 60 * 60 * 1000;
@@ -116,6 +111,11 @@ export class RssSource implements NewsSource {
         publishedAt,
       });
     }
+    // A failed read or parse must not turn the next poll into a 304 for unseen items.
+    await this.validatorStore.set(this.feedUrl, {
+      etag: response.headers.get('etag'),
+      lastModified: response.headers.get('last-modified'),
+    });
     return items;
   }
 }

@@ -201,6 +201,23 @@ describe('RssSource.fetch', () => {
     await assert.rejects(source.fetch(DEFAULT_OPTS));
   });
 
+  it('retries a malformed response with the last successfully parsed validators', async () => {
+    const source = new RssSource('RetryFeed', 'https://93.184.216.34/retry-feed');
+    const previous = { etag: '"good"', 'last-modified': 'Wed, 21 Oct 2026 07:28:00 GMT' };
+    stubFetch(feedResponse(rss(''), { headers: previous }));
+    await source.fetch(DEFAULT_OPTS);
+
+    stubFetch(feedResponse('<not-valid-xml', { headers: { etag: '"broken"' } }));
+    await assert.rejects(source.fetch(DEFAULT_OPTS));
+
+    const calls = stubFetch(feedResponse(rss(itemAt('Recovered', 'https://ex.com/recovered', 0))));
+    const items = await source.fetch(DEFAULT_OPTS);
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    assert.equal(headers['If-None-Match'], previous.etag);
+    assert.equal(headers['If-Modified-Since'], previous['last-modified']);
+    assert.equal(items[0]?.title, 'Recovered');
+  });
+
   it('treats clearly-future-dated items as undated (clock-skew guard) rather than dropping them', async () => {
     // +3h is beyond the 1h skew tolerance -> publishedAt nulled, item still kept.
     const xml = rss(itemAt('FromTheFuture', 'https://ex.com/future', 3 * 60 * 60 * 1000));
