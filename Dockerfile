@@ -1,7 +1,7 @@
 # better-sqlite3 ships prebuilt binaries for linux x64/arm64 — no build tools needed.
 # Base image pinned by digest (multi-arch manifest list) for reproducible builds;
-# bump via Dependabot's docker ecosystem when node:22-slim is rebuilt.
-FROM node:22-slim@sha256:e21fc383b50d5347dc7a9f1cae45b8f4e2f0d39f7ade28e4eef7d2934522b752 AS build
+# bump via Dependabot's docker ecosystem when node:22-bookworm-slim is rebuilt.
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -9,12 +9,15 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-slim@sha256:e21fc383b50d5347dc7a9f1cae45b8f4e2f0d39f7ade28e4eef7d2934522b752
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 ENV NODE_ENV=production
 WORKDIR /app
 # gosu drops privileges cleanly (no TTY/signal quirks of su/sudo); the entrypoint
 # uses it to hand off from root to the `node` user after fixing volume ownership.
-RUN apt-get update \
+# The runtime invokes node directly. Keep npm and its bundled dependencies in the build stage only.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+  && apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
   && apt-get install -y --no-install-recommends gosu \
   && rm -rf /var/lib/apt/lists/* \
   && gosu nobody true
