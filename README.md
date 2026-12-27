@@ -96,6 +96,7 @@ call, no tokens.
 | GET    | `/api/news`                 | Raw news items (`?status=new\|digested`)                                  |
 | POST   | `/api/pipeline/run`         | Trigger a pipeline run (202, background) 🔒                               |
 | GET    | `/api/runs`                 | Last 20 pipeline runs (incl. token spend per run) 🔒                      |
+| GET    | `/api/runs/:id`             | A single pipeline run by id — poll the trigger 202's `runId` here 🔒      |
 | GET    | `/api/usage`                | Aggregate token spend across all posts 🔒                                 |
 | GET    | `/api/analytics`            | Engagement funnel + CTR, top posts ranked by engagement 🔒                |
 
@@ -319,7 +320,7 @@ Measured levers, in order of impact for this workload:
    the LinkedIn post is derived from the ~1K-token digest, not the full item list.
 4. **Observability** — per-post `input/output/cache` token counts in the DB,
    aggregated at `GET /api/usage`. You can't optimize what you don't measure.
-5. **Effort knob** — `LLM_EFFORT` (low/medium/high/max) controls thinking depth and
+5. **Effort knob** — `LLM_EFFORT` (low/medium/high/xhigh/max) controls thinking depth and
    token spend per call; `high` is the default, drop to `medium` if quality holds.
 6. **Hard spend guards** — two pre-flight checks skip a run _before_ any API call:
    `LLM_MAX_INPUT_TOKENS` (default 30000) skips when the estimated synthesis input

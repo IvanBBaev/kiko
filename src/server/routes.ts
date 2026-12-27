@@ -512,6 +512,19 @@ ${items}
     return { runs: rows.map(serializeRun) };
   });
 
+  // Single run by id — this is the endpoint the pipeline-trigger 202's `runId`
+  // is meant to be polled against while a detached synthesis run finishes.
+  app.get<{ Params: { id: number } }>(
+    '/api/runs/:id',
+    { schema: { params: idParamsSchema }, preHandler: requireAuth },
+    async (req, reply) => {
+      const [row] = await db.select().from(runs).where(eq(runs.id, req.params.id));
+      if (!row) return reply.code(404).send({ error: 'run not found' });
+      // Same `runs.error` redaction as the list route above.
+      return serializeRun(row);
+    },
+  );
+
   // --- Token spend observability ---
   app.get('/api/usage', { preHandler: requireAuth }, async () => {
     const [totals] = await db

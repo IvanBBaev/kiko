@@ -481,4 +481,26 @@ describe('operational read endpoints are auth-gated (S5)', () => {
     // And nowhere in the serialized payload does the secret detail appear.
     assert.doesNotMatch(res.body, /secret driver detail/);
   });
+
+  it('serves a single run by id and redacts its error (GET /api/runs/:id)', async () => {
+    const list = await app.inject({ method: 'GET', url: '/api/runs', headers: AUTH });
+    const seeded = list.json().runs.find((r: { status: string }) => r.status === 'error');
+    assert.ok(seeded, 'the seeded error run is listed');
+    const res = await app.inject({ method: 'GET', url: `/api/runs/${seeded.id}`, headers: AUTH });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.equal(body.id, seeded.id);
+    assert.equal(body.error, undefined, 'the raw error text is stripped');
+    assert.doesNotMatch(res.body, /secret driver detail/);
+  });
+
+  it('404s an unknown run id (GET /api/runs/:id)', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/runs/999999', headers: AUTH });
+    assert.equal(res.statusCode, 404);
+  });
+
+  it('401s an anonymous GET /api/runs/:id', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/runs/1' });
+    assert.equal(res.statusCode, 401);
+  });
 });

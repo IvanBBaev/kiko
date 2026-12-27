@@ -1,6 +1,6 @@
 # Product state
 
-Snapshot date: **2026-07-02**.
+Snapshot date: **2026-12-27**.
 
 ## What works today
 
@@ -16,8 +16,7 @@ Snapshot date: **2026-07-02**.
 - **Synthesis + LinkedIn generation** (verified with mocked client only —
   see gaps): structured outputs, grounding rules, citation map per post,
   prompt versioning, token accounting per post and per run. `SYNTHESIS_MODE`
-  selects `none` (ingest only, zero LLM), `anthropic` (live), or `local`
-  (reserved, fails fast).
+  selects `none` (ingest only, zero LLM) or `anthropic` (live).
 - **REST API**: full surface (posts list/search/detail, publish workflow,
   regenerate, runs, usage, analytics, deep health, own RSS feed, OG card
   images, OpenAPI spec) behind helmet + rate limit + optional timing-safe
@@ -36,19 +35,20 @@ Snapshot date: **2026-07-02**.
   builder, the `/health` healthcheck and a single replica (SQLite is
   single-writer), full walkthrough in [DEPLOY_RAILWAY.md](DEPLOY_RAILWAY.md).
 
-## Metrics snapshot (2026-07-02)
+## Metrics snapshot (2026-12-27)
 
 | Metric                   | Value                                                  |
 | ------------------------ | ------------------------------------------------------ |
-| Tests                    | 188 passing / 0 failing (node:test)                    |
-| Coverage                 | 97.25% statements/lines, 88.22% branches, 97.84% funcs |
-| Coverage gates (ratchet) | ≥85% stmts/lines, ≥80% branches, ≥88% functions        |
+| Tests                    | 364 passing / 0 failing (node:test)                    |
+| Coverage                 | 97.14% statements/lines, 90.62% branches, 99.03% funcs |
+| Coverage gates (ratchet) | ≥91% stmts/lines, ≥87% branches, ≥96% functions        |
 | Lint                     | 0 errors, 0 warnings (type-checked ESLint)             |
 | Unified gate             | `npm run check` green on Node 22                       |
 
-Coverage is measured over files imported by tests (c8 without `--all`);
-entry-point glue (`src/cli/sources.ts`, `src/index.ts`) is not counted — see
-gap 7 and the [gap analysis](GAP_ANALYSIS.md) (T1).
+Coverage is measured over every source file (`c8 --all`), so an untested file
+counts against the figure; only operational entry scripts (`src/cli/**`,
+`src/index.ts`) and type-only declarations (`src/core/ports.ts`) are excluded
+from the denominator.
 
 ## Known gaps
 
@@ -57,30 +57,15 @@ gap 7 and the [gap analysis](GAP_ANALYSIS.md) (T1).
    (needs `ANTHROPIC_API_KEY` in `.env`, then `npm run pipeline`). This is the
    main milestone; the P0 items from the [gap analysis](GAP_ANALYSIS.md) gate
    this first paid run.
-2. **Docker image not run end-to-end locally** — CI builds and Trivy-scans the
-   image on every push, so the build is covered; only the local
-   `docker compose up --build` runtime smoke is outstanding (needs a running
-   Docker daemon).
-3. **No external uptime monitoring** on `/health` — Railway's deploy
+2. **No external uptime monitoring** on `/health` — Railway's deploy
    healthcheck gates rollouts on it, but nothing watches the endpoint
    continuously in production.
-4. **Schema defined twice** — drizzle `schema.ts` plus the bootstrap DDL in
-   `client.ts`; a schema-drift test guards against divergence, but the real fix
-   is drizzle-kit migrations (tracked in the backlog).
-5. **URL normalization applies to new writes only** — registry URLs are
-   canonicalized in `add()`, but rows created before the policy keep their
-   verbatim spelling, so re-running the seed/import on a pre-existing database
-   can duplicate feeds (e.g. a stored trailing-slash URL no longer conflicts
-   with its normalized form). Safe on fresh databases; do not re-seed an
-   existing production DB until the one-time normalization migration lands
-   (alongside drizzle-kit migrations, gap 4).
-6. **No per-feed ingest bound** — ingest accumulates all fetched items in
-   memory with no per-feed cap, so a single broken or hostile feed from an
-   imported OPML can inflate the run unboundedly. Matters at the
-   many-hundreds-of-sources target, not at the ~38-feed seed.
-7. **Coverage blind spot for CLI entry points** — the gate runs c8 without
-   `--all`, so files no test imports (`src/cli/sources.ts`, `src/index.ts`)
-   are invisible to both the coverage figure and the ratchet; a regression
-   there keeps the gate green.
+
+## Database and deployment checks
+
+Drizzle Kit generates versioned SQLite migrations. Before re-seeding an older
+registry, preview legacy URL changes with `npm run sources:normalize` and
+resolve any collisions. See the [README](../README.md) for the apply step.
+The Docker Compose smoke test passed on Linux arm64 (see [DONE.md](../DONE.md)).
 
 Active work and backlog: [TODO.md](../TODO.md). Completed history: [DONE.md](../DONE.md).

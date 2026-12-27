@@ -41,8 +41,8 @@ yields a `partial` run instead of paying for synthesis twice. Generators run
 independently; one failing doesn't stop the rest.
 
 `SYNTHESIS_MODE=none` stops the run after ingest (status `skipped`, no LLM
-call — items stay `new` and are served raw via `/api/news`); `local` fails
-fast until implemented. Before synthesis, the pipeline selects a candidate
+call — items stay `new` and are served raw via `/api/news`); `anthropic` (the
+default) runs the live synthesis. Before synthesis, the pipeline selects a candidate
 pool of `CANDIDATE_POOL_MULTIPLIER × MAX_ITEMS_PER_DIGEST` pending items,
 clusters them and caps the digest at `MAX_ITEMS_PER_DIGEST` stories; runs with
 fewer than `MIN_ITEMS_PER_DIGEST` stories are skipped, and stories cut by the

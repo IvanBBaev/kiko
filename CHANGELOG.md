@@ -16,7 +16,8 @@ under Unreleased until 0.1.0 is tagged.
 - Ports & adapters architecture: pluggable `NewsSource` / `DigestSynthesizer` /
   `PostGenerator` registries, repository layer, DI'd `Pipeline`.
 - REST API: posts (list/search/detail/publish/unpublish/regenerate), news items,
-  pipeline trigger, runs, usage, deep health, own RSS feed, OpenAPI spec.
+  pipeline trigger, runs (list + by id), usage, deep health, own RSS feed,
+  OpenAPI spec.
 - Hardening: helmet, rate limit, CORS, optional bearer auth (timing-safe),
   JSON schema validation, unified error shape.
 - Reliability: stale-run sweep, graceful shutdown with run drain, LLM
